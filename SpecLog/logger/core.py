@@ -8,12 +8,12 @@ Author: Yen-Chun Huang
 Company: Bruker BioSpin
 """
 
-from .device import DeviceManager
+from ..device import DeviceManager
 import time
 import datetime
 import os
-from .loggerConfig import *
-from .debugLog import *
+from ..config.settings import loggerConfig
+from .debug import debugLog
 
 
 class SpecLog:
@@ -35,11 +35,11 @@ class SpecLog:
 
         self.connectDevices()
         self.reconnectDevices()
-        
+
         self.data_by_variable = self._getDataDictByVariable(
             self.commands
         )  # initial empty dictionary for storing data
-        
+
         self.header = self._makeLogHeader()
         self.last_query_time = None
         self.current_log_file = None
@@ -78,7 +78,7 @@ class SpecLog:
                         except Exception as err:
                             self.debugLogger.error(err)
                             data = "nan"
-                   
+
                     else:
                         data = "nan"  # write nan to not available data
                     self.data_by_variable[variable] = data
@@ -92,14 +92,14 @@ class SpecLog:
                         and float(data) != info[variable]['static']
                     ):
                         warning_level = 2
-                    
+
                     else:
                         if info[variable]['min'] is not None:
                             if float(data) < info[variable]['min']:
                                 warning_level = 2
                             elif float(data) <= info[variable]['min'] * 1.05:
                                 warning_level = max(warning_level, 1)
-                                
+
 
                         if info[variable]['max'] is not None:
                             if float(data) > info[variable]['max']:
@@ -139,11 +139,11 @@ class SpecLog:
     def _findLog(self):
         """
         Find current log file
-        
+
         """
         today = datetime.datetime.now().strftime("%Y%m%d")  # YYYYMMDD
         self.current_log_file = self.log_dir + "/log_" + today + ".csv"
-        
+
         return "log_" + today + ".csv" in os.listdir(self.log_dir)
 
     def _createNewLog(self):
@@ -233,8 +233,8 @@ class SpecLog:
                 data = string.split()[index]
             data = data.replace(" ", "")  # remove white space
             data = data.replace("\n", "")
-            data = data.replace("\t", "") 
-            data = data.replace("\r", "") 
+            data = data.replace("\t", "")
+            data = data.replace("\r", "")
             data = data.strip()
         except (IndexError, AttributeError):
             self.debugLogger.error("String Convert Fail: recived: %s, delimiter: %s, index: %s" %(string, delimiter, index))

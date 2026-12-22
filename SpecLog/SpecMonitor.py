@@ -42,7 +42,7 @@ def main_func(argv=None):
     if args.debug == "True":
         # Run in this console process so exceptions and diagnostic output stay
         # visible to the operator.
-        from .run_monitor import main_func as run_monitor
+        from .monitor.runner import main_func as run_monitor
 
         return run_monitor(monitor_args)
 

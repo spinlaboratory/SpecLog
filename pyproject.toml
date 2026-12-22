@@ -25,12 +25,12 @@ dependencies = [
 ]
 
 [project.gui-scripts]
-SpecMonitor_running = "SpecLog.run_monitor:main_func"
+SpecMonitor_running = "SpecLog.monitor.runner:main_func"
 
 [project.scripts]
 SpecLogger = "SpecLog.SpecLogger:main_func"
 SpecMonitor = "SpecLog.SpecMonitor:main_func"
-SpecLogger_running = "SpecLog.run_logger:main_func"
+SpecLogger_running = "SpecLog.logger.runner:main_func"
 
 [tool.setuptools]
 include-package-data = true
@@ -39,7 +39,7 @@ include-package-data = true
 include = ["SpecLog", "SpecLog.*"]
 
 [tool.setuptools.package-data]
-SpecLog = ["*.pyw", "config/*.cfg", "ui/*.ui"]
+SpecLog = ["config/*.cfg", "ui/*.ui"]
 
 [tool.setuptools.dynamic]
 version = { attr = "SpecLog.version.__version__" }

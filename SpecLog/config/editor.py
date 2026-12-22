@@ -21,17 +21,17 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
-from .config.config import ensure_public_config
-from .loggerConfig import device_default, loggerConfig
-from .logger_status import has_recent_log_activity, is_logger_running
-from .startup_task import (
+from .config import ensure_public_config
+from .settings import device_default, loggerConfig
+from ..logger.status import has_recent_log_activity, is_logger_running
+from ..logger.startup import (
     POWERSHELL,
     TASK_SCHEDULER,
     control_arguments,
     query_arguments,
     state_arguments,
 )
-from .ui.config_editor import IndicatorEditor, setup_config_editor_ui
+from ..ui.config_editor import IndicatorEditor, setup_config_editor_ui
 
 
 class ConfigEditor(QMainWindow):

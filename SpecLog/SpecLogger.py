@@ -7,8 +7,7 @@ import sys
 import argparse
 import shutil
 import subprocess
-from .SpecLog import *
-from .startup_task import (
+from .logger.startup import (
     TASK_SCHEDULER,
     control_arguments,
     create_arguments,
@@ -139,7 +138,7 @@ def main_func(argv=None):
     args = _build_parser().parse_args(argv)
 
     if args.config:
-        from .config_editor import main_func as open_config_editor
+        from .config.editor import main_func as open_config_editor
 
         return open_config_editor()
 

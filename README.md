@@ -177,6 +177,27 @@ Plot legends are displayed below the curves rather than over them. Legend and
 axis text use larger fonts, and long legends automatically use additional
 columns.
 
+## Project layout
+
+```text
+SpecLog/
+    SpecLogger.py    Public command for logger control and configuration
+    SpecMonitor.py   Public command for launching the monitor
+    config/          Configuration files, parsing, and editor behavior
+    device/          Instrument lifecycle and transport protocols
+    logger/          Acquisition, CSV output, diagnostics, and Windows tasks
+    monitor/         Live window, historical plots, axes, cache, and styles
+    ui/              Qt widget layouts and Designer files
+tests/               Tests grouped by feature
+manual/              User manual and screenshots
+```
+
+The installed commands keep their existing names. The background processes
+start in `logger/runner.py` and `monitor/runner.py`. New Python code can
+import `SpecLog` from `SpecLog.logger`, `loggerConfig` from `SpecLog.config`,
+and `MainWindow` from `SpecLog.monitor`. Run `python -m pytest -q` from
+the repository root to check the project.
+
 ## Device architecture
 
 Each instrument section in the configuration creates one `Device`. Instruments

@@ -7,7 +7,7 @@ Company: Bruker BioSpin
 """
 
 import logging
-from .loggerConfig import *
+from ..config.settings import loggerConfig
 import os
 
 

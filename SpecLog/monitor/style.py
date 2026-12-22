@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt
 import pyqtgraph as pg
 
 
-MONITOR_CONFIG_PATH = Path(__file__).parent / "config" / "monitor_config.cfg"
+MONITOR_CONFIG_PATH = Path(__file__).parents[1] / "config" / "monitor_config.cfg"
 
 LINE_STYLES = {
     "solid": Qt.PenStyle.SolidLine,

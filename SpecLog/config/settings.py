@@ -14,9 +14,8 @@ Company: Bruker BioSpin
 
 import ast
 import logging
-import time
 import os
-from .config.config import (
+from .config import (
     CONFIG,
     _get_log_config,
 )
