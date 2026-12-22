@@ -30,7 +30,7 @@ class DeviceManager:
             name.lower(): protocol for name, protocol in protocols.items()
         }
         self.devices: dict[str, Device] = {}
-        self._getPorts()
+        self.refresh()
         for name, settings in self.device_config.items():
             protocol_name = settings.get("protocol", "serial").lower()
             if protocol_name not in self.protocols:
@@ -54,7 +54,7 @@ class DeviceManager:
         """Register or replace a transport for subsequently configured devices."""
         self.protocols[name.lower()] = protocol
 
-    def _getPorts(self):
+    def refresh(self):
         """Refresh transports and retain the legacy serial-address attribute."""
         # The USB and serial names normally refer to the same instance.
         unique_protocols = {id(item): item for item in self.protocols.values()}
@@ -84,7 +84,7 @@ class DeviceManager:
 
     def reconnectDevices(self) -> bool:
         with self._lock:
-            self._getPorts()
+            self.refresh()
             reconnected = False
             for device in self.devices.values():
                 if device.reconnect():

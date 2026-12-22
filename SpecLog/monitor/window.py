@@ -18,6 +18,7 @@ Company: Bruker BioSpin
 
 import os
 import csv
+import sqlite3
 from pathlib import Path
 import re
 import threading
@@ -36,6 +37,9 @@ from PySide6.QtWidgets import (
 from PySide6 import QtCore, QtWidgets
 import pyqtgraph as pg
 
+from ..acquisition.measurement import channel_labels
+from ..acquisition.validator import MeasurementProcessor
+from ..storage.sqlite import DATABASE, SQLiteReader
 from ..config.settings import loggerConfig
 from ..logger.debug import debugLog
 from ..logger.status import has_recent_log_activity, is_logger_running
@@ -91,7 +95,21 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.log_interval = max(1, int(self.settings["log_interval"]))
         self.device_config = config.devices
         self.file_dir = self.settings["log_folder_location"] + "/LOG/"
-        self.commands = config.commands
+        labels = channel_labels(config.commands)
+        aliases = channel_labels(config.commands, aliases=True)
+        self.commands = {
+            device: {
+                labels[device, name]: dict(info, alias=aliases[device, name])
+                for name, info in channels.items()
+            }
+            for device, channels in config.commands.items()
+        }
+        self.bit_channels = {aliases[d, n] for d, channels in config.commands.items()
+                             for n, info in channels.items() if info["bits"] or info["indicators"]}
+        self.reader = SQLiteReader(Path(self.file_dir) / DATABASE, labels)
+        self.database_active = False
+        self.last_batch = 0
+        self.sample_status = {}
         self.monitor_style = load_monitor_style()
         self._main_curve_style_slot = {}
         self._main_curve_pen = {}
@@ -231,17 +249,23 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         """
         update files from directory
         """
+        if self.database_active:
+            return False
         files = sorted(
             file
             for file in os.listdir(self.file_dir)
             if file.startswith("log_") and file.endswith(".csv")
         )
-        if files == self.all_file_list:
+        if files == self.all_file_list and not self.reader.path.exists():
             return False
 
         self.all_file_list = files
         self.file_list = files[-self.number_of_files :]
         self.getData()
+        self._register_curves()
+        return True
+
+    def _register_curves(self):
         self.getPenByName()
         for name in self.all_names:
             if name not in self.line_by_name:
@@ -255,7 +279,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 and name not in self.shown_list
                 and name not in self.ignore_list
             ):
-                if self.command_info_by_name.get(name, [None] * 4)[3]:
+                if name in self.bit_channels:
                     self.ignore_list.append(name)
                 else:
                     self.hidden_list.append(name)
@@ -263,6 +287,55 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         return True
 
     ### ======================================================= Data Dictionary =======================================================
+    def _database_rows(self, initial=False):
+        try:
+            if initial:
+                # Limit startup work to the configured live window.
+                limit = self._live_limit()
+                rows = list(self.reader.rows(limit=limit))
+            else:
+                rows = list(self.reader.rows(after=self.last_batch, limit=1000))
+            if rows:
+                self.sample_status = {
+                    self.alias_by_name.get(key, key): status
+                    for key, status in self.reader.status(rows[-1][0]).items()
+                }
+        except sqlite3.Error:
+            self.debugLogger.exception("Cannot read primary log yet")
+            return False
+
+        self.database_active = True
+        self.current_file = DATABASE
+        if self.f is not None:
+            self.f.close()
+            self.f = None
+        for bid, _, date, clock, payload in rows:
+            names = self.convertNames(["Date", "Time", *payload])
+            self.updateDataToDict(names, [date, clock, *payload.values()], self.all_data_by_name)
+            self.last_batch = bid
+        if not rows and not initial:
+            return False
+        data = self.all_data_by_name
+        excess = len(data["Seconds"]) - self._live_limit()
+        if excess > 0:
+            for column in data.values():
+                del column[:excess]
+        self.all_x = data["Seconds"]
+        names = [n for n in data if n not in {"Date", "Time", "Seconds"}]
+        changed = initial or names != self.all_names
+        self.all_names = names
+        if initial:
+            self.window_length = self.windowLength.value()
+            self.x = self.all_x[-self.window_length:]
+            self.data_by_name = {n: data[n][-self.window_length:] for n in names}
+        elif changed:
+            self._register_curves()
+        return bool(rows)
+
+    def _live_limit(self):
+        hours = self.limit_hours if self.limit_hours > 0 else self.number_of_files * 24
+        return max(self.windowLength.value(), hours * 3600 // self.log_interval, 1)
+
     def getData(self):
         """
         Get data from logger files when monitor starts. It is not used for updating data reading
@@ -270,6 +343,11 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         self.all_data_by_name = {"Date": [], "Time": [], "Seconds": []}
         self.latest_data = None
         window_length = self.windowLength.value()
+
+        if self.reader.path.exists():
+            self._database_rows(initial=True)
+            if self.database_active:
+                return True
 
         if not self.file_list:
             if self.f is not None:
@@ -292,8 +370,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         # When the monitor starts or a new file presents
         for file in self.file_list:
             f = open(os.path.join(self.file_dir, file), "r", newline="")
-            names = f.readline().strip("\n").split(",")
-            if names[0]:
+            names = next(csv.reader(f), [])
+            if names and names[0]:
                 names = self.convertNames(
                     names
                 )  # at this point, the name is used locally
@@ -332,6 +410,14 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         This is the data checking processing and used for live data
         """
 
+        if getattr(self, "database_active", False):
+            changed = self._database_rows()
+            if self.plot_type:
+                self.livePlot()
+            else:
+                self.staticPlot()
+            return changed
+
         if not self.file_list or self.f is None:
             return False
 
@@ -339,13 +425,13 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             self.f.close()  # when new file exist, close the previous file
             self.current_file = self.file_list[-1]
             self.f = open(os.path.join(self.file_dir, self.current_file), "r", newline="")
-            self.names = self.f.readline().strip("\n").split(",")
+            self.names = next(csv.reader(self.f), [])
             self.names = self.convertNames(self.names)  # convert names list from alias
 
         self.line = self.f.readline().strip("\n")
         if self.line:
             self.all_data_by_name = self.updateDataToDict(
-                self.names, self.line.strip("\n").split(",") , self.all_data_by_name, self.limit_hours
+                self.names, next(csv.reader([self.line])), self.all_data_by_name, self.limit_hours
             )
             # self.all_x doesn't need to be updated because it is the reference to self.all_data_by_name['Seconds']
 
@@ -447,7 +533,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 td[name] = self.getXAxisFromTime(td["Date"].strip(), td["Time"].strip())
             elif name in td and td[name] != "nan":
                 try:
-                    if self.command_info_by_name.get(name, [None] * 4)[3]:
+                    if name in self.bit_channels:
                         td[name] = str(td[name])
                     else:
                         td[name] = float(td[name])
@@ -583,7 +669,7 @@ class MainWindow(QMainWindow, Ui_MainWindow):
             try:
                 self.temp_data_by_name = {"Date": [], "Time": [], "Seconds": []}
                 with open(filename, "r", newline="") as f:
-                    names = f.readline().strip("\n").split(",")
+                    names = next(csv.reader(f), [])
                     names = self.convertNames(names)
                     for data in csv.reader(f, delimiter=","):
                         self.temp_data_by_name = self.updateDataToDict(
@@ -668,29 +754,32 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
         return False
 
-    def _history_file_paths(self, start, end):
-        paths = []
-        for filename in self.all_file_list:
+    def history_rows(self, start, end, max_points):
+        directory = Path(self.file_dir)
+        primary = self.reader if self.reader.path.exists() else None
+        paths = sorted(directory.glob("log_*.csv"))
+        exported = primary.exports() if primary else set()
+        legacy = [path for path in paths if path.name not in exported
+                  and re.fullmatch(r"log_\d{8}(?:_\d+)?\.csv", path.name)]
+        self.history_cache.prune(legacy)
+        selected = []
+        for path in legacy:
             try:
-                day = datetime.strptime(filename, "log_%Y%m%d.csv")
+                day = datetime.strptime(path.name[4:12], "%Y%m%d")
             except ValueError:
                 continue
-            day_start = int((day - datetime(1970, 1, 1)).total_seconds())
-            day_end = day_start + 24 * 60 * 60 - 1
-            if start is not None and day_end < start:
+            first = int((day - datetime(1970, 1, 1)).total_seconds())
+            if start is not None and first + 86400 <= start:
                 continue
-            if end is not None and day_start > end:
+            if end is not None and first > end:
                 continue
-            paths.append(Path(self.file_dir) / filename)
-        return paths
+            selected.append(path)
+        self.history_cache.sync(selected)
+        return self.history_cache.iter_rows(start, end, max_points, primary)
 
     def _load_history(self, start, end, max_points):
         try:
-            all_files = [Path(self.file_dir) / name for name in self.all_file_list]
-            self.history_cache.prune(all_files)
-            files = self._history_file_paths(start, end)
-            self.history_cache.sync(files)
-            rows = self.history_cache.query(start, end, max_points=max_points)
+            rows = self.history_rows(start, end, max_points)
             self.historyLoaded.emit(self._history_rows_to_data(rows))
         except Exception as error:
             self.debugLogger.exception("Historical data loading failed")
@@ -710,13 +799,16 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 for name, value in payload.items()
                 if name not in {"Date", "Time"}
             }
+            for name in aliased:
+                if name not in data:
+                    data[name] = [_np.nan] * (len(data["Date"]) - 1)
             for name in data:
                 if name in {"Date", "Time", "Seconds"}:
                     continue
                 value = aliased.get(name, "nan")
                 if value == "nan":
                     data[name].append(_np.nan)
-                elif self.command_info_by_name.get(name, [None] * 4)[3]:
+                elif name in self.bit_channels:
                     data[name].append(str(value))
                 else:
                     try:
@@ -845,20 +937,13 @@ class MainWindow(QMainWindow, Ui_MainWindow):
         3rd line: 'window length,[window_length]'
         """
 
-        hidden_list = ["hidden"]
-        hidden_list.extend(self.hidden_list)
-        hidden_string = ",".join(hidden_list) + "\n"
-        shown_list = ["shown"]
-        shown_list.extend(self.shown_list)
-        shown_string = ",".join(shown_list) + "\n"
-        ingnore_list = ["ignore"]
-        ingnore_list.extend(self.ignore_list)
-        ignore_string = ",".join(ingnore_list) + "\n"
-        window_length_string = "window length," + self.windowLength.text()
-        with open(
-            os.path.join(self.file_dir, "display_settings.txt"), "w"
-        ) as f:
-            f.write(hidden_string + shown_string + ignore_string + window_length_string)
+        with open(os.path.join(self.file_dir, "display_settings.txt"), "w", newline="") as f:
+            csv.writer(f).writerows([
+                ["hidden", *self.hidden_list],
+                ["shown", *self.shown_list],
+                ["ignore", *self.ignore_list],
+                ["window length", self.windowLength.text()],
+            ])
 
         return True
 
@@ -876,17 +961,17 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 with open(
                     os.path.join(self.file_dir, "display_settings.txt"), "r"
                 ) as f:
-                    hidden_list = f.readline().strip("\n").split(",")[1:]
-                    shown_list = f.readline().strip("\n").split(",")[1:]
-                    ignore_list = f.readline().strip("\n").split(",")[1:]
-                    window_parts = f.readline().strip("\n").split(",")
+                    hidden_list = next(csv.reader(f), [])[1:]
+                    shown_list = next(csv.reader(f), [])[1:]
+                    ignore_list = next(csv.reader(f), [])[1:]
+                    window_parts = next(csv.reader(f), [])
                     self.windowLength.setValue(int(window_parts[1]))
             except (OSError, ValueError, IndexError):
                 self.debugLogger.exception("Invalid display settings; using defaults")
                 self.hidden_list = self.all_names.copy()
                 self.ignore_list = [
                     name for name in self.hidden_list
-                    if self.command_info_by_name.get(name, [None] * 4)[3]
+                    if name in self.bit_channels
                 ]
                 self.hidden_list = [
                     name for name in self.hidden_list if name not in self.ignore_list
@@ -897,13 +982,15 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                     self.shown_list.append(name)
                 elif name in hidden_list:  # in the case that the item is hidden or hasn't been set up
                     self.hidden_list.append(name)
-                elif name in ignore_list:
+                elif name in ignore_list or name in self.bit_channels:
                     self.ignore_list.append(name)
+                else:
+                    self.hidden_list.append(name)
             return True
         else:  # if the file not exist, copy all names to hidden list
             self.hidden_list = self.all_names.copy()
             for name in self.all_names:
-                if self.command_info_by_name[name][3]:
+                if name in self.bit_channels:
                     self.ignore_list.append(self.hidden_list.pop(self.hidden_list.index(name)))
             return False
 
@@ -1184,24 +1271,19 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                 maximum = command_info[1]
                 static = command_info[2]
                 value = self.all_data_by_name[name][-1]
-                if self._is_missing(value):
+                quality = None
+                if getattr(self, "database_active", False):
+                    quality, warning_level = self.sample_status.get(name, (None, 0))
+                elif self._is_missing(value):
                     warning_level = 2
-                elif static is not None:
-                    if value != static:
+                elif command_info[3]:
+                    expected = command_info[3]
+                    if self.convertStringtoBit(value, len(expected), True) != expected:
                         warning_level = 2
-
-                if minimum is not None and not self._is_missing(value):
-                    if value < minimum:
-                        warning_level = 2
-
-                    elif value < 1.05 * minimum:
-                        warning_level = max(warning_level, 1)
-
-                if maximum is not None and not self._is_missing(value):
-                    if value > maximum:
-                        warning_level = 2
-                    elif value > 0.95 * maximum:
-                        warning_level = max(warning_level, 1)
+                else:
+                    warning_level = MeasurementProcessor.warning_level(
+                        value, {"min": minimum, "max": maximum, "static": static}
+                    )
 
                 if (
                     warning_level > 0
@@ -1215,6 +1297,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
                     self.warning_level_by_name[name] = warning_level
                     if self._is_missing(value):
                         string = current_time + ": " + name + " has no valid data"
+                        if quality:
+                            string += f" ({quality})"
                     elif warning_level == 1:
                         string = current_time + ": " + name + " is reaching limit"
                     elif warning_level == 2:
@@ -1337,6 +1421,8 @@ class MainWindow(QMainWindow, Ui_MainWindow):
 
     def _has_recent_log_activity(self) -> bool:
         """Recognize active loggers that predate or do not use our mutex."""
+        if getattr(self, "database_active", False):
+            return self.reader.has_recent_sample(self.log_interval)
         if not self.current_file:
             return False
         path = os.path.join(self.file_dir, self.current_file)

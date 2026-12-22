@@ -1,6 +1,8 @@
 """Incremental SQLite cache for efficient historical monitor queries."""
 
+from contextlib import closing
 import csv
+import heapq
 from datetime import datetime
 import json
 import math
@@ -23,6 +25,12 @@ class HistoryCache:
                 size INTEGER NOT NULL,
                 mtime_ns INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS offsets (
+                path TEXT PRIMARY KEY REFERENCES files(path),
+                position INTEGER NOT NULL,
+                row_number INTEGER NOT NULL,
+                tail BLOB NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS log_rows (
                 source_file TEXT NOT NULL,
                 row_number INTEGER NOT NULL,
@@ -40,7 +48,7 @@ class HistoryCache:
 
     def sync(self, files):
         """Import only files whose size or modification time has changed."""
-        with self._connect() as connection:
+        with closing(self._connect()) as connection, connection:
             for file_path in map(Path, files):
                 try:
                     stat = file_path.stat()
@@ -53,76 +61,75 @@ class HistoryCache:
                 signature = (stat.st_size, stat.st_mtime_ns)
                 if cached == signature:
                     continue
-                self._replace_file(connection, file_path, signature)
+                self._sync_file(connection, file_path, signature, cached)
 
     def prune(self, existing_files):
         """Remove cached rows for log files that no longer exist."""
         existing = {str(Path(path)) for path in existing_files}
-        with self._connect() as connection:
+        with closing(self._connect()) as connection, connection:
             cached = connection.execute("SELECT path FROM files").fetchall()
             for (path,) in cached:
                 if path not in existing:
                     connection.execute(
                         "DELETE FROM log_rows WHERE source_file = ?", (path,)
                     )
+                    connection.execute("DELETE FROM offsets WHERE path = ?", (path,))
                     connection.execute("DELETE FROM files WHERE path = ?", (path,))
 
-    def _replace_file(self, connection, file_path, signature):
-        path_string = str(file_path)
-        rows = []
-        with file_path.open("r", newline="") as stream:
-            reader = csv.reader(stream)
-            header = next(reader, None)
-            if not header:
+    def _sync_file(self, connection, file_path, signature, cached):
+        """Index complete new lines. Rebuild truncated or replaced legacy files."""
+        path = str(file_path)
+        offset = connection.execute(
+            "SELECT position,row_number,tail FROM offsets WHERE path=?", (path,)
+        ).fetchone()
+        with file_path.open("rb") as stream:
+            header_line = stream.readline()
+            if not header_line.endswith(b"\n"):
                 return
-            header = [name.strip() for name in header]
-            for row_number, values in enumerate(reader, start=1):
-                payload = {
-                    name: value.strip()
-                    for name, value in zip(header, values)
-                }
-                date_text = payload.get("Date")
-                time_text = payload.get("Time")
-                if not date_text or not time_text:
+            header = [x.strip() for x in next(csv.reader([header_line.decode("utf-8-sig")]))]
+            append = False
+            if cached and offset and signature[0] > cached[0]:
+                position, number, tail = offset
+                stream.seek(position - len(tail))
+                append = stream.read(len(tail)) == tail
+            if not append:
+                connection.execute("DELETE FROM log_rows WHERE source_file=?", (path,))
+                stream.seek(len(header_line))
+                number = 0
+            while stream.tell() < signature[0]:
+                position = stream.tell()
+                line = stream.readline(signature[0] - position)
+                if not line.endswith(b"\n"):
+                    stream.seek(position)
+                    break
+                number += 1
+                fields = next(csv.reader([line.decode("utf-8", errors="replace")]))
+                if len(fields) != len(header):
                     continue
+                payload = dict(zip(header, (x.strip() for x in fields)))
                 try:
-                    timestamp = int(
-                        (
-                            datetime.strptime(
-                                f"{date_text} {time_text}",
-                                "%Y-%m-%d %H:%M:%S",
-                            )
-                            - datetime(1970, 1, 1)
-                        ).total_seconds()
-                    )
-                except ValueError:
+                    date, clock = payload["Date"], payload["Time"]
+                    stamp = datetime.strptime(f"{date} {clock}", "%Y-%m-%d %H:%M:%S")
+                except (ValueError, KeyError):
                     continue
-                rows.append(
-                    (
-                        path_string,
-                        row_number,
-                        timestamp,
-                        date_text,
-                        time_text,
-                        json.dumps(payload, separators=(",", ":")),
-                    )
+                seconds = int((stamp - datetime(1970, 1, 1)).total_seconds())
+                connection.execute(
+                    "INSERT INTO log_rows VALUES(?,?,?,?,?,?)",
+                    (path, number, seconds, date, clock, json.dumps(payload)),
                 )
-
-        connection.execute("DELETE FROM log_rows WHERE source_file = ?", (path_string,))
-        connection.executemany(
-            """INSERT INTO log_rows
-               (source_file, row_number, timestamp, date_text, time_text, payload)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            rows,
-        )
+            position = stream.tell()
+            stream.seek(max(0, position - 256))
+            tail = stream.read(min(256, position))
+        connection.execute("INSERT OR REPLACE INTO files VALUES(?,?,?)", (path, *signature))
         connection.execute(
-            """INSERT INTO files(path, size, mtime_ns) VALUES (?, ?, ?)
-               ON CONFLICT(path) DO UPDATE SET
-                   size=excluded.size, mtime_ns=excluded.mtime_ns""",
-            (path_string, *signature),
+            "INSERT OR REPLACE INTO offsets VALUES(?,?,?,?)", (path, position, number, tail)
         )
 
-    def query(self, start=None, end=None, max_points=4000):
+    def query(self, start=None, end=None, max_points=4000, primary=None):
+        return list(self.iter_rows(start, end, max_points, primary))
+
+    def iter_rows(self, start=None, end=None, max_points=None, primary=None):
+        """Stream originals for export or bounded envelopes for display."""
         clauses = []
         parameters = []
         if start is not None:
@@ -137,25 +144,32 @@ class HistoryCache:
             f"FROM log_rows {where} ORDER BY timestamp"
         )
 
-        with self._connect() as connection:
-            count = connection.execute(
-                f"SELECT COUNT(*) FROM log_rows {where}", parameters
-            ).fetchone()[0]
+        with closing(self._connect()) as connection, connection:
+            count = 0
+            if max_points is not None:
+                count = connection.execute(
+                    f"SELECT COUNT(*) FROM log_rows {where}", parameters
+                ).fetchone()[0]
             cursor = connection.execute(sql, parameters)
-            if count <= max_points:
-                return [self._decode(row) for row in cursor]
+            rows = map(self._decode, cursor)
+            if primary is not None:
+                if max_points is not None:
+                    count += primary.count(start, end)
+                batches = primary.rows(start=start, end=end)
+                rows = heapq.merge(rows, (row[1:] for row in batches), key=lambda row: row[0])
+            if max_points is None or count <= max_points:
+                yield from rows
+                return
 
             bucket_size = max(1, math.ceil(count / max(1, max_points // 2)))
-            result = []
             bucket = []
-            for row in cursor:
-                bucket.append(self._decode(row))
+            for row in rows:
+                bucket.append(row)
                 if len(bucket) >= bucket_size:
-                    result.extend(self._bucket_envelope(bucket))
+                    yield from self._bucket_envelope(bucket)
                     bucket = []
             if bucket:
-                result.extend(self._bucket_envelope(bucket))
-            return result
+                yield from self._bucket_envelope(bucket)
 
     @staticmethod
     def _decode(row):

@@ -2,7 +2,7 @@
 
 import os
 import ctypes
-import time
+import sqlite3
 
 from .core import SpecLog
 from .debug import debugLog
@@ -45,9 +45,11 @@ def main_func(config_file=None):
     logger.info("SpecLog logging started")
     try:
         while True:
-            log.log()
-            # Avoid continuously rescanning ports between logging intervals.
-            time.sleep(max(0.1, log.delay))
+            try:
+                log.log()
+            except sqlite3.Error:
+                logger.exception("Database write failed; sample lost, retrying next interval")
+            log.scheduler.wait()
     except Exception:
         logger.critical("Logging failed", exc_info=True)
     finally:

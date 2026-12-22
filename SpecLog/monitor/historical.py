@@ -1,6 +1,7 @@
 """Historical plot window, data loading and export."""
 
 import csv
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 import threading
@@ -52,6 +53,7 @@ class HistoricalDataWindow(QMainWindow, Ui_HistoricalDataWindow):
         self._loading = False
         self._request_id = 0
         self._last_data = None
+        self._from_history = False
         self.setupUi(self)
         self.refresh_items()
         self._setup_plot()
@@ -107,6 +109,7 @@ class HistoricalDataWindow(QMainWindow, Ui_HistoricalDataWindow):
         self.legend.clear()
         self._history_lines.clear()
         self._last_data = None
+        self._from_history = False
 
     def load_selection(self):
         if self._loading:
@@ -141,25 +144,7 @@ class HistoricalDataWindow(QMainWindow, Ui_HistoricalDataWindow):
 
     def _load_history(self, request_id, start, end, max_points):
         try:
-            all_files = sorted(Path(self.monitor.file_dir).glob("log_*.csv"))
-            self.monitor.history_cache.prune(all_files)
-            files = []
-            for path in all_files:
-                try:
-                    day = datetime.strptime(path.name, "log_%Y%m%d.csv")
-                except ValueError:
-                    continue
-                day_start = int((day - datetime(1970, 1, 1)).total_seconds())
-                day_end = day_start + 24 * 60 * 60 - 1
-                if start is not None and day_end < start:
-                    continue
-                if end is not None and day_start > end:
-                    continue
-                files.append(path)
-            self.monitor.history_cache.sync(files)
-            rows = self.monitor.history_cache.query(
-                start, end, max_points=max_points
-            )
+            rows = self.monitor.history_rows(start, end, max_points)
             self.historyLoaded.emit(
                 (request_id, self.monitor._history_rows_to_data(rows))
             )
@@ -177,6 +162,7 @@ class HistoricalDataWindow(QMainWindow, Ui_HistoricalDataWindow):
             self._show_error("No logged data was found in the selected range.")
             return
         self._last_data = data
+        self._from_history = True
         self.saveButton.setEnabled(True)
         self.saveFigureButton.setEnabled(True)
         self.update_selected_curves()
@@ -271,15 +257,18 @@ class HistoricalDataWindow(QMainWindow, Ui_HistoricalDataWindow):
             with open(filename, "w", newline="", encoding="utf-8") as stream:
                 writer = csv.writer(stream)
                 writer.writerow(["Date", "Time", *names])
-                for index in range(len(data["Seconds"])):
-                    writer.writerow(
-                        [
-                            data["Date"][index],
-                            data["Time"][index],
-                            *(data[name][index] for name in names),
-                        ]
-                    )
-        except (OSError, IndexError) as error:
+                if self._from_history:
+                    # Plot envelopes contain synthetic extrema. Export original rows.
+                    rows = self.monitor.history_rows(data["Seconds"][0], data["Seconds"][-1], None)
+                    for _, date, clock, payload in rows:
+                        values = {self.monitor.alias_by_name.get(k, k): v
+                                  for k, v in payload.items()}
+                        writer.writerow([date, clock, *(values.get(n, "nan") for n in names)])
+                else:
+                    for index in range(len(data["Seconds"])):
+                        writer.writerow([data["Date"][index], data["Time"][index],
+                                         *(data[name][index] for name in names)])
+        except (OSError, IndexError, sqlite3.Error) as error:
             self._show_error(f"Could not save data: {error}")
             return
         self.statusLabel.setStyleSheet("")
@@ -459,6 +448,7 @@ class HistoricalDataWindow(QMainWindow, Ui_HistoricalDataWindow):
         self._loading = False
         self.okButton.setEnabled(True)
         self._last_data = data
+        self._from_history = False
         self.saveButton.setEnabled(True)
         self.saveFigureButton.setEnabled(True)
         self.update_selected_curves()

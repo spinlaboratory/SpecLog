@@ -40,6 +40,7 @@ device_default = {
 command_default = {
     "command": None,
     "alias": None,
+    "unit": None,
     "min": None,
     "max": None,
     "static": None,
@@ -86,6 +87,14 @@ class loggerConfig:
                 settings[key] = ast.literal_eval(value)
             else:
                 settings[key] = value
+        export = str(settings.get("csv_export", True)).lower()
+        if export not in {"true", "false", "1", "0", "yes", "no"}:
+            raise ValueError("csv_export must be True or False")
+        settings["csv_export"] = export in {"true", "1", "yes"}
+        if int(settings["log_interval"]) < 1:
+            raise ValueError("log_interval must be at least one second")
+        if int(settings["save_file_size_kb"]) < 0:
+            raise ValueError("save_file_size_kb cannot be negative")
         return settings
 
     def _getDevices(self):
@@ -156,8 +165,8 @@ class loggerConfig:
                 key = key.strip()  # remove leading and tailing white space
                 value = value.strip()  # remove leading and tailing white space
 
-                if key == "alias":
-                    command_info["alias"] = value
+                if key in {"alias", "unit"}:
+                    command_info[key] = value
 
                 elif key == 'bit_static':
                     command_info['bit_static'] = str(value)

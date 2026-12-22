@@ -42,7 +42,7 @@ The **SETTINGS** section contains options such as:
 
 - Logging interval
 - Log-folder location
-- Maximum log-file size
+- CSV export and maximum CSV size
 
 ### Device communication
 
@@ -62,6 +62,7 @@ Use **Commands > Values** for ordinary measurements. Each command can contain:
 - Variable name
 - Instrument command
 - Display alias
+- Unit (optional, for example `unit = K`)
 - Minimum and maximum limits
 - Expected static value
 
@@ -72,6 +73,85 @@ indicators. The editor calculates `bits` and `bit_static` automatically.
 Click **Save** after making changes. The editor validates the configuration and
 keeps the previous file as `config.cfg.bak`. Restart the logger and monitor to
 apply the updated configuration.
+
+## Acquisition and storage
+
+SpecLogger starts sampling immediately and schedules subsequent samples on a
+fixed monotonic clock. For example, a two-second acquisition leaves eight
+seconds before the next ten-second deadline. Overruns skip expired deadlines
+and record the missed count in `LOG/debug_log.txt`. The logger never invents
+readings to fill gaps.
+
+Devices run concurrently. Each instrument's commands run in order on its
+connection. Identification runs at connection and recovery. A serial timeout
+or incomplete frame closes the suspect connection and schedules a retry.
+Malformed values affect only the corresponding measurement. Custom transports
+should bound their I/O time and support simultaneous calls on separate handles.
+
+The primary log is `LOG/speclog.sqlite` under `log_folder_location`.
+Use a local disk for SQLite. Both SQL access and CSV export work with the
+existing configuration. The following options belong in `[SETTINGS]`.
+
+```ini
+log_interval = 10
+csv_export = True
+save_file_size_kb = 1024
+limit_hours = 48
+```
+
+- `log_interval` is a positive whole number of seconds.
+- `csv_export` defaults to True when omitted. Set it to False to keep only
+  SQLite and use **Historical Data > Save** for on-demand CSV files.
+- `save_file_size_kb` limits each automatic CSV. Set it to zero for daily
+  rotation only. The exporter keeps each row intact even if a single row and
+  its header exceed the limit. The database has no automatic deletion policy.
+- `limit_hours` sets the live buffer capacity based on the sampling interval.
+  Older measurements remain available through **Historical Data**.
+
+The logger commits each batch in one transaction before attempting CSV export.
+The database uses WAL mode. Use SQLite's backup API for online backups.
+If a CSV write fails, retrieve the saved readings through Historical Data.
+If SQLite cannot commit, the runner logs the lost sample and tries again at
+the next interval. Check available disk space regularly.
+
+### Database tables
+
+| Table | Contents |
+| --- | --- |
+| `devices` | Device name, current protocol and address |
+| `channels` | Device ID, variable name, current alias and unit |
+| `batches` | Sample ID, UTC start time in Unix milliseconds and local chart time |
+| `measurements` | Batch ID, channel ID, UTC batch timestamp, numeric value, original display text, quality and warning level |
+| `exports` | CSV filenames and column layouts used to avoid counting the same samples twice |
+
+Measurement quality is `ok`, `timeout`, `disconnected`, `invalid_response`,
+`disabled` or `error`. Unavailable values are SQL NULL and appear as `nan` in
+CSV. Warning levels 0, 1 and 2 indicate normal, near-limit and alarm conditions.
+For hexadecimal status words the database keeps both the decoded number and
+the original hexadecimal display string.
+
+```sql
+SELECT m.timestamp, d.name AS device, c.name AS channel, c.unit,
+       m.value, m.quality, m.warning
+FROM measurements AS m
+JOIN channels AS c ON c.id = m.channel_id
+JOIN devices AS d ON d.id = c.device_id
+ORDER BY m.timestamp DESC
+LIMIT 100;
+```
+
+### Existing CSV logs
+
+Daily exports use local time and the original `log_YYYYMMDD.csv` naming.
+Size limits, changed columns, incomplete files and pre-existing legacy logs
+start a numbered file such as `log_YYYYMMDD_000001.csv`. Duplicate variable
+names are qualified by device, for example `F70.temperature`.
+
+Keep older CSVs in `LOG`. Historical Data merges those files with SQLite
+and skips automatic exports already represented by the database. Legacy
+files stay intact and are indexed in the separate `monitor_cache.sqlite`.
+Live monitoring reads new batches by ID and falls back to CSV when no
+primary database exists.
 
 ## Control the logger
 
@@ -145,7 +225,8 @@ request and clear the selection fields and plot.
 
 The historical plot uses a time-only horizontal axis; its title shows the full
 start and end date/time. Click **Save** to export the loaded Date, Time, and
-currently checked measurement items to a CSV file.
+currently checked measurement items to a CSV file. For a historical query
+the export uses the original readings even when the plot is downsampled.
 
 Click **Load** in the Historical Data window to open an existing SpecLog CSV
 file in the historical plot. File loading is kept out of the main monitor so its
@@ -185,7 +266,9 @@ SpecLog/
     SpecMonitor.py   Public command for launching the monitor
     config/          Configuration files, parsing, and editor behavior
     device/          Instrument lifecycle and transport protocols
-    logger/          Acquisition, CSV output, diagnostics, and Windows tasks
+    acquisition/     Fixed-rate scheduler, concurrent reads, and validation
+    storage/         SQLite schema, batch writer, reader, and CSV export
+    logger/          Logging coordinator, diagnostics, and Windows tasks
     monitor/         Live window, historical plots, axes, cache, and styles
     ui/              Qt widget layouts and Designer files
 tests/               Tests grouped by feature

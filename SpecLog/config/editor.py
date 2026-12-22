@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
+from ..storage.sqlite import DATABASE, SQLiteReader
 from .config import ensure_public_config
 from .settings import device_default, loggerConfig
 from ..logger.status import has_recent_log_activity, is_logger_running
@@ -230,6 +231,8 @@ class ConfigEditor(QMainWindow):
             settings = self.config["SETTINGS"]
             log_dir = Path(settings["log_folder_location"]) / "LOG"
             log_interval = settings["log_interval"]
+            if (log_dir / DATABASE).exists():
+                return SQLiteReader(log_dir / DATABASE, {}).has_recent_sample(log_interval)
             latest = max(
                 log_dir.glob("log_*.csv"),
                 key=lambda path: path.stat().st_mtime,
@@ -545,7 +548,7 @@ class ConfigEditor(QMainWindow):
                 values[normalized] = value
         if self.current_section != "SETTINGS":
             command_tables = (
-                (self.value_command_table, ["alias", "min", "max", "static"]),
+                (self.value_command_table, ["alias", "min", "max", "static", "unit"]),
                 (
                     self.bit_command_table,
                     ["alias"],
@@ -643,7 +646,7 @@ class ConfigEditor(QMainWindow):
                 options[key.strip().lower()] = value.strip()
         is_bit_status = "bits" in options
         table = self.bit_command_table if is_bit_status else self.value_command_table
-        option_names = ["alias"] if is_bit_status else ["alias", "min", "max", "static"]
+        option_names = ["alias"] if is_bit_status else ["alias", "min", "max", "static", "unit"]
         row = table.rowCount()
         table.insertRow(row)
         entries = [variable, command] + [options.get(name, "") for name in option_names]

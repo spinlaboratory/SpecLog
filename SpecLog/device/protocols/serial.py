@@ -48,6 +48,7 @@ class SerialProtocol(DeviceProtocol):
         options = {
             "port": settings["address"],
             "timeout": 1,
+            "write_timeout": 1,
             "baudrate": settings["baud_rate"],
             "bytesize": settings["data_bits"],
             "xonxoff": bool(settings["flow_control"]),
@@ -59,8 +60,15 @@ class SerialProtocol(DeviceProtocol):
         return serial.Serial(**options)
 
     def query(self, connection, command: str, termination: str) -> str:
-        connection.write((command + termination).encode())
-        return connection.read_until(termination.encode()).decode()
+        try:
+            connection.write((command + termination).encode())
+        except serial.SerialTimeoutException as error:
+            raise TimeoutError("Serial write timed out") from error
+        ending = termination.encode()
+        response = connection.read_until(ending)
+        if not response or not response.endswith(ending):
+            raise TimeoutError("Missing or incomplete serial response")
+        return response.decode()
 
     def close(self, connection) -> None:
         connection.close()

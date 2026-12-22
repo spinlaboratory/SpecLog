@@ -106,7 +106,10 @@ class Device:
             if not info.status or info.device is None:
                 raise ConnectionError(f"Device {self.name!r} is not connected")
             try:
-                return info.protocol.query(info.device, command, info.termination)
+                response = info.protocol.query(info.device, command, info.termination)
+                if not response or not response.strip():
+                    raise TimeoutError("Empty instrument response")
+                return response
             except Exception as error:
                 self.logger.error("Device %s query failed: %s", self.name, error)
                 self._disconnect(error)
