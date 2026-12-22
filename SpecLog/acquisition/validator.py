@@ -2,6 +2,7 @@
 
 import math
 
+from ..alarms.rules import numeric_rule
 from .measurement import Measurement, Quality
 
 
@@ -33,12 +34,4 @@ class MeasurementProcessor:
 
     @staticmethod
     def warning_level(value, info):
-        lower, upper, target = info.get("min"), info.get("max"), info.get("static")
-        if (target is not None and value != target
-                or lower is not None and value < lower
-                or upper is not None and value > upper):
-            return 2
-        if (lower is not None and value <= lower + abs(lower) * 0.05
-                or upper is not None and value >= upper - abs(upper) * 0.05):
-            return 1
-        return 0
+        return numeric_rule(value, info)[0]

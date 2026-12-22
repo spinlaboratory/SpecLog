@@ -5,6 +5,7 @@ import threading
 import time
 from typing import Any, Mapping
 
+from .drivers import DRIVERS
 from .protocols import DeviceProtocol
 
 
@@ -40,6 +41,7 @@ class Device:
     ):
         self.name = name
         self.settings = settings
+        self.driver = DRIVERS[settings.get('driver', 'generic')]()
         self.logger = debug_logger
         self.retry_max_seconds = retry_max_seconds
         self.stabilization_seconds = stabilization_seconds
@@ -106,10 +108,11 @@ class Device:
             if not info.status or info.device is None:
                 raise ConnectionError(f"Device {self.name!r} is not connected")
             try:
-                response = info.protocol.query(info.device, command, info.termination)
+                frame = self.driver.command(command)
+                response = info.protocol.query(info.device, frame, info.termination)
                 if not response or not response.strip():
                     raise TimeoutError("Empty instrument response")
-                return response
+                return self.driver.response(frame, response)
             except Exception as error:
                 self.logger.error("Device %s query failed: %s", self.name, error)
                 self._disconnect(error)

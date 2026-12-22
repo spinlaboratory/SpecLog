@@ -12,13 +12,13 @@ import os
 
 
 class debugLog:
-    def __init__(self, config_file: str = None):
-        config = loggerConfig(config_file)
+    def __init__(self, config_file: str = None, *, parsed=None):
+        config = parsed or loggerConfig(config_file)
         settings = config.settings
         log_dir = settings["log_folder_location"] + "/LOG/"
 
         if not os.path.exists(log_dir):
-            os.mkdir(log_dir)
+            os.makedirs(log_dir, exist_ok=True)
 
         logpath = log_dir + "/debug_log.txt"
         self.logger = logging.getLogger(__name__)
@@ -27,10 +27,7 @@ class debugLog:
 
         # Reconfiguration should replace this class's handlers rather than
         # multiplying every subsequent log message.
-        for handler in list(self.logger.handlers):
-            if getattr(handler, "_speclog_handler", False):
-                self.logger.removeHandler(handler)
-                handler.close()
+        close_handlers()
 
         ch = logging.FileHandler(str(logpath))
         ch._speclog_handler = True
@@ -45,3 +42,12 @@ class debugLog:
         ch2.setFormatter(formatter)
         self.logger.addHandler(ch)
         self.logger.addHandler(ch2)
+
+
+def close_handlers():
+    """Release package-owned handlers before reconfiguration or demo cleanup."""
+    logger = logging.getLogger(__name__)
+    for handler in list(logger.handlers):
+        if getattr(handler, "_speclog_handler", False):
+            logger.removeHandler(handler)
+            handler.close()

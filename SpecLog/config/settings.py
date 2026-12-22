@@ -15,6 +15,8 @@ Company: Bruker BioSpin
 import ast
 import logging
 import os
+from ..device.drivers import DRIVERS
+from ..alarms.rules import validate
 from .config import (
     CONFIG,
     _get_log_config,
@@ -24,6 +26,8 @@ from configparser import ConfigParser
 device_default = {
     "device_status": False,
     "protocol": "serial",
+    "driver": "generic",
+    "simulation": "normal",
     "address": None,
     "id_command": "*IDN?",
     "baud_rate": 9600,
@@ -62,6 +66,17 @@ class loggerConfig:
         self.settings = self._getSettings()
         self.devices = self._getDevices()
         self.commands = self._getCommands()
+        for name, device in self.devices.items():
+            driver = device["driver"] = device["driver"].lower()
+            if driver not in DRIVERS:
+                raise ValueError(f"Unknown driver {driver} for {name}")
+            if device["simulation"] not in {"normal", "timeout", "disconnect", "recover", "ramp", "fault", "invalid"}:
+                raise ValueError(f"Unknown simulation for {name}")
+            if device["device_status"]:
+                parser = DRIVERS[driver]()
+                parser.command(device["id_command"])
+                for info in self.commands[name].values():
+                    parser.command(info["command"])
 
     def _getConfig(self, config_file):
         if config_file:
@@ -95,6 +110,12 @@ class loggerConfig:
             raise ValueError("log_interval must be at least one second")
         if int(settings["save_file_size_kb"]) < 0:
             raise ValueError("save_file_size_kb cannot be negative")
+        for key, default in (("backup_copies", 7), ("disk_warning_mb", 1024), ("retention_days", 0)):
+            settings[key] = int(settings.get(key, default))
+            if settings[key] < 0:
+                raise ValueError(f"{key} cannot be negative")
+        if settings["retention_days"] and not settings["backup_copies"]:
+            raise ValueError("Retention requires verified backups")
         return settings
 
     def _getDevices(self):
@@ -180,6 +201,7 @@ class loggerConfig:
                     command_info['indicators_reverse'][i] = True
                     command_info['indicators'][i] = command_info['indicators'][i].replace('*', '')
 
+        validate(command_info)
         return command_info
 
     @staticmethod

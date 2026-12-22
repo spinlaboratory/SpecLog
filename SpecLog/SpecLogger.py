@@ -7,6 +7,7 @@ import sys
 import argparse
 import shutil
 import subprocess
+from .logger.control import request_stop
 from .logger.startup import (
     TASK_SCHEDULER,
     control_arguments,
@@ -80,6 +81,8 @@ def control_scheduled_logger(action, runner=None):
             or "The SpecLogger scheduled task is not installed or is unavailable. "
             "Enable startup first with 'SpecLogger -startup True'."
         )
+    if action == "stop" and runner is None and request_stop():
+        return "SpecLogger stopped after flushing pending readings."
     result = _run_task_scheduler(
         control_arguments(action), runner
     )
@@ -179,4 +182,4 @@ def main_func(argv=None):
 
 
 if __name__ == "__main__":
-    main_func()
+    sys.exit(main_func())

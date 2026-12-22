@@ -3,6 +3,7 @@
 import threading
 
 from .device import Device
+from .protocols.simulated import SimulatedProtocol
 from .protocols import DeviceProtocol, SerialProtocol
 
 
@@ -21,11 +22,10 @@ class DeviceManager:
         self.stabilization_seconds = stabilization_seconds
         self._lock = threading.RLock()
         if protocols is None:
-            serial_protocol = SerialProtocol()
-            protocols = {
-                "serial": serial_protocol,
-                "usb": serial_protocol,
-            }
+            protocols = {"simulated": SimulatedProtocol()}
+            if any(item.get("protocol", "serial").lower() in ("serial", "usb")
+                   for item in self.device_config.values()):
+                protocols["serial"] = protocols["usb"] = SerialProtocol()
         self.protocols = {
             name.lower(): protocol for name, protocol in protocols.items()
         }

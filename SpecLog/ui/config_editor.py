@@ -156,10 +156,11 @@ def setup_config_editor_ui(editor):
     commands_layout = QVBoxLayout(commands_tab)
     editor.command_type_tabs = QTabWidget()
     editor.value_command_table = _make_command_table(
-        ["Variable", "Command", "Alias", "Min", "Max", "Static", "Unit"]
+        ["Variable", "Command", "Alias", "Min", "Max", "Static", "Unit",
+         "Warning low", "Warning high", "Hysteresis", "Delay (s)", "Rate / s"]
     )
     editor.bit_command_table = _make_command_table(
-        ["Variable", "Command", "Alias", "Indicators"]
+        ["Variable", "Command", "Alias", "Delay (s)", "Indicators"]
     )
     editor.command_type_tabs.addTab(editor.value_command_table, "Values")
     editor.command_type_tabs.addTab(

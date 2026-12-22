@@ -28,6 +28,7 @@ dependencies = [
 SpecMonitor_running = "SpecLog.monitor.runner:main_func"
 
 [project.scripts]
+SpecLog-api = "SpecLog.api:main"
 SpecLogger = "SpecLog.SpecLogger:main_func"
 SpecMonitor = "SpecLog.SpecMonitor:main_func"
 SpecLogger_running = "SpecLog.logger.runner:main_func"

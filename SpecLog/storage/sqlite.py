@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import time
 
+from ..alarms import manager as alarms
 from .schema import SCHEMA
 
 DATABASE = "speclog.sqlite"
@@ -21,7 +22,12 @@ class SQLiteStorage:
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.execute("PRAGMA synchronous=FULL")
             self.db.execute("PRAGMA foreign_keys=ON")
-            self.db.executescript(SCHEMA)
+            self.db.executescript(SCHEMA + alarms.SCHEMA + """
+                CREATE TABLE IF NOT EXISTS replayed(token TEXT PRIMARY KEY);
+                CREATE INDEX IF NOT EXISTS batch_time ON batches(timestamp);
+            """)
+            self.alarms = alarms.AlarmManager()
+            self.commands = config.commands
             self.channel_ids = {}
             with self.db:
                 self._register(config)
@@ -52,11 +58,19 @@ class SQLiteStorage:
                     (device_id, channel),
                 ).fetchone()[0]
 
-    def write(self, batch):
+    def write(self, batch, replay=None):
         local = datetime.fromtimestamp(batch.timestamp / 1000)
         # Preserve the monitor's local wall-clock axis, including for legacy CSV.
         seconds = int((local - EPOCH).total_seconds())
         with self.db:
+            ids, commands = self.channel_ids, self.commands
+            if replay is not None:
+                token, ids, commands = replay
+                if not self.db.execute("INSERT OR IGNORE INTO replayed VALUES(?)", (token,)).rowcount:
+                    return None
+            else:
+                self.db.execute("BEGIN IMMEDIATE")
+            batch, events = self.alarms.process(self.db, batch, ids, commands)
             batch_id = self.db.execute(
                 "INSERT INTO batches(timestamp,local_seconds) VALUES(?,?)",
                 (batch.timestamp, seconds),
@@ -65,9 +79,10 @@ class SQLiteStorage:
                 """INSERT INTO measurements
                    (batch_id,channel_id,timestamp,value,quality,warning,display_value)
                    VALUES(?,?,?,?,?,?,?)""",
-                ((batch_id, self.channel_ids[m.device, m.name], batch.timestamp,
+                ((batch_id, ids[m.device, m.name], batch.timestamp,
                   m.value, m.quality.value, m.warning, m.text) for m in batch.readings),
             )
+        self.saved_batch, self.events = batch, events
         return batch_id
 
     def close(self):

@@ -12,9 +12,9 @@ import pyqtgraph.exporters as pg_exporters
 from PySide6 import QtCore
 from PySide6.QtWidgets import QFileDialog, QMainWindow
 
-from ..ui.historical_data import Ui_HistoricalDataWindow
-from .axes import TimeOnlyAxisItem
-from .style import attach_readable_legend, make_curve_pens, update_legend_columns
+from ...ui.historical_data import Ui_HistoricalDataWindow
+from ..widgets.time_axis import TimeOnlyAxisItem
+from ..style import attach_readable_legend, make_curve_pens, update_legend_columns
 
 
 def set_historical_plot_title(plot_widget, start_text, end_text):

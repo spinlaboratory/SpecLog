@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem,
 )
 
+from ..alarms.rules import OPTIONS
 from ..storage.sqlite import DATABASE, SQLiteReader
 from .config import ensure_public_config
 from .settings import device_default, loggerConfig
@@ -245,9 +246,7 @@ class ConfigEditor(QMainWindow):
         if self.logger_process.state() != QProcess.ProcessState.NotRunning:
             return
         self.logger_action = action
-        self.logger_action_uses_task = (
-            self.startup_state == "Enabled" or self.scheduled_task_running
-        )
+        self.logger_action_uses_task = True
         debug_log = self._debug_log_path()
         try:
             self.logger_log_offset = debug_log.stat().st_size
@@ -258,14 +257,9 @@ class ConfigEditor(QMainWindow):
         )
         self.start_logger_button.setEnabled(False)
         self.stop_logger_button.setEnabled(False)
-        if self.logger_action_uses_task:
-            self.logger_process.start(
-                TASK_SCHEDULER, control_arguments(action)
-            )
-        else:
-            self.logger_process.start(
-                sys.executable, ["-m", "SpecLog.SpecLogger", action]
-            )
+        self.logger_process.start(
+            sys.executable, ["-m", "SpecLog.SpecLogger", action]
+        )
 
     def _logger_command_finished(self, exit_code, exit_status):
         output = bytes(self.logger_process.readAll()).decode(errors="replace").strip()
@@ -548,10 +542,10 @@ class ConfigEditor(QMainWindow):
                 values[normalized] = value
         if self.current_section != "SETTINGS":
             command_tables = (
-                (self.value_command_table, ["alias", "min", "max", "static", "unit"]),
+                (self.value_command_table, ["alias", "min", "max", "static", "unit", *OPTIONS]),
                 (
                     self.bit_command_table,
-                    ["alias"],
+                    ["alias", "alarm_delay"],
                 ),
             )
             for table, option_names in command_tables:
@@ -646,7 +640,7 @@ class ConfigEditor(QMainWindow):
                 options[key.strip().lower()] = value.strip()
         is_bit_status = "bits" in options
         table = self.bit_command_table if is_bit_status else self.value_command_table
-        option_names = ["alias"] if is_bit_status else ["alias", "min", "max", "static", "unit"]
+        option_names = ["alias", "alarm_delay"] if is_bit_status else ["alias", "min", "max", "static", "unit", *OPTIONS]
         row = table.rowCount()
         table.insertRow(row)
         entries = [variable, command] + [options.get(name, "") for name in option_names]
@@ -689,7 +683,7 @@ class ConfigEditor(QMainWindow):
 
     @staticmethod
     def _indicator_data(table, row):
-        button = table.cellWidget(row, 3)
+        button = table.cellWidget(row, 4)
         return button.property("indicators") if button else []
 
     def _set_indicator_button(self, table, row, indicators):
@@ -697,7 +691,7 @@ class ConfigEditor(QMainWindow):
         button.setProperty("indicators", indicators)
         self._refresh_indicator_button(button)
         button.clicked.connect(lambda: self._edit_indicators(button))
-        table.setCellWidget(row, 3, button)
+        table.setCellWidget(row, 4, button)
 
     @staticmethod
     def _refresh_indicator_button(button):
@@ -827,7 +821,7 @@ class ConfigEditor(QMainWindow):
             os.replace(temp_path, self.config_path)
             temp_path = None
             self.status_label.setText(
-                "Saved - restart SpecLogger and SpecMonitor to apply changes"
+                "Saved - the logger and monitor reload valid settings automatically"
             )
         except Exception as error:
             QMessageBox.critical(self, "Could not save configuration", str(error))

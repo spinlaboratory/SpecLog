@@ -33,10 +33,13 @@ class FixedRateScheduler:
             self.missed += skipped
             self.logger.warning("Skipped %d sampling interval(s)", skipped)
 
-    def wait(self):
+    def skip_expired(self):
         """After acquisition, skip expired deadlines and wait for the next slot."""
         remaining = self.deadline - self.clock()
         if remaining < 0:
             self._advance(math.ceil(-remaining / self.interval))
+
+    def wait(self):
+        self.skip_expired()
         while (remaining := self.deadline - self.clock()) > 0:
             self.sleep(remaining)

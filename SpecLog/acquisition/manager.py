@@ -32,7 +32,7 @@ class AcquisitionManager:
                     response = device.query(info["command"])
                 except TimeoutError:
                     quality = Quality.TIMEOUT
-                except UnicodeError:
+                except ValueError:
                     quality = Quality.INVALID_RESPONSE
                 except (ConnectionError, OSError):
                     quality = Quality.DISCONNECTED

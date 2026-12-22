@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from .monitor.demo import SCENARIOS
 
 
 def _build_parser():
@@ -24,6 +25,7 @@ def _build_parser():
         choices=["True", "False"],
         help="Start SpecMonitor with a visible debug console",
     )
+    parser.add_argument("--simulate", choices=SCENARIOS, nargs="?", const="normal")
     return parser
 
 
@@ -38,6 +40,9 @@ def _runner_path():
 def main_func(argv=None):
     args = _build_parser().parse_args(argv)
     monitor_args = [str(args.number_of_file)]
+
+    if args.simulate:
+        monitor_args += ["--simulate", args.simulate]
 
     if args.debug == "True":
         # Run in this console process so exceptions and diagnostic output stay

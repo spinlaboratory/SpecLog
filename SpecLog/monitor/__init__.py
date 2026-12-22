@@ -1,13 +1,24 @@
 """Live and historical monitoring."""
 
-from .axes import MonitorDateAxisItem, TimeOnlyAxisItem
-from .historical import HistoricalDataWindow, set_historical_plot_title
-from .history import HistoryCache
+import sys
+from .models import history
+from .views import historical_window as historical
+from .widgets import time_axis as axes
+
+# Keep existing import paths for clients of the earlier layout.
+sys.modules[__name__ + ".axes"] = axes
+sys.modules[__name__ + ".history"] = history
+sys.modules[__name__ + ".historical"] = historical
+
+from .widgets.time_axis import MonitorDateAxisItem, TimeOnlyAxisItem
+from .views.historical_window import HistoricalDataWindow, set_historical_plot_title
+from .models.history import HistoryCache
 from .window import MainWindow
 
 # Historically accessible from the single monitor module.
 from PySide6.QtWidgets import QApplication
-from .window import _time, os, pg
+from .controllers.status import _time, os
+from .controllers.plot import pg
 from .style import load_monitor_style, make_curve_pens
 
 __all__ = [
