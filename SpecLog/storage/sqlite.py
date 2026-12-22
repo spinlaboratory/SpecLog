@@ -37,11 +37,15 @@ class SQLiteStorage:
 
     def _register(self, config):
         for name, settings in config.devices.items():
+            address = settings["address"]
+            if settings["protocol"].lower() == "ethernet" and address and settings.get("port"):
+                host = f"[{address}]" if ":" in address else address
+                address = f"{host}:{settings['port']}"
             self.db.execute(
                 """INSERT INTO devices(name,protocol,address) VALUES(?,?,?)
                    ON CONFLICT(name) DO UPDATE SET protocol=excluded.protocol,
                        address=excluded.address""",
-                (name, settings["protocol"], settings["address"]),
+                (name, settings["protocol"], address),
             )
             device_id = self.db.execute(
                 "SELECT id FROM devices WHERE name=?", (name,)

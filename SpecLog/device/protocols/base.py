@@ -5,7 +5,7 @@ from typing import Any, Mapping
 class DeviceProtocol(ABC):
     """Transport boundary used by :class:`DeviceManager`.
 
-    New transports, such as Ethernet, implement this interface and are added
+    New transports implement this interface and are added
     to DeviceManager's protocol registry. The logger never needs to access a raw
     transport connection.
     """

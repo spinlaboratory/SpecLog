@@ -50,10 +50,43 @@ For each device, use the **Communication** tab to configure its connection:
 
 - Enable or disable the device
 - Protocol
-- Address or COM port
+- COM port or Ethernet IP address and TCP port
 - Baud rate
 - Termination
 - Other serial communication attributes
+
+### Ethernet (TCP)
+
+In **Communication**, click **Use Ethernet**, replace the address with the
+instrument's IPv4 or IPv6 address, and enter its TCP port. Save to apply the
+change. For example, a Lake Shore 218 connected through a transparent
+serial-to-Ethernet adapter could use the following settings.
+
+```ini
+[MODEL218E]
+driver = lakeshore218
+device_status = True
+protocol = ethernet
+address = 192.0.2.10
+port = 5025
+timeout = 2
+1st_stage = channel = 1, alias = 1st stage, min = 30, max = 50
+2nd_stage = channel = 2, alias = 2nd stage, min = 2, max = 5
+```
+
+Use the IP and port configured on your instrument or adapter. The values above
+are examples. `ip_address` is an alias for `address`. Valid ports are 1–65535.
+The optional `timeout` is in seconds and defaults to 1 for each connection
+attempt and each complete command/reply exchange.
+
+This transport uses a persistent raw TCP socket for each device. The endpoint
+must accept text commands and return terminated replies. Use the driver's
+default terminator or override `termination` with `CR`, `LF`, `CRLF` or `LFCR`.
+For a serial adapter, configure baud rate, parity and data bits on the adapter.
+The driver still handles instrument-specific commands and checksums.
+Timeouts, oversized frames (over 64 KiB), and dropped connections trigger
+reconnection and identification through the existing retry mechanism.
+Serial, Ethernet and simulated instruments can run together.
 
 ### Device commands
 
@@ -438,7 +471,9 @@ SpecLog/device/
     protocols/
         __init__.py      Transport exports
         base.py          DeviceProtocol interface
+        ethernet.py      Instrument commands over raw TCP
         serial.py        SerialProtocol for serial and USB COM ports
+        simulated.py     Hardware-free instrument scenarios
 ```
 
 Use `manager.devices[name]` to access an instrument. For example, with an

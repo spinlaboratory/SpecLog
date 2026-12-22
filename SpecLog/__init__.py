@@ -3,7 +3,7 @@
 import sys
 
 from .config import editor, loggerConfig, settings
-from .device import DEVICE, Device, DeviceManager, DeviceProtocol, SerialProtocol
+from .device import DEVICE, Device, DeviceManager, DeviceProtocol, EthernetProtocol, SerialProtocol
 from .logger import SpecLog, core, debug, debugLog, startup, status
 from .logger import runner as run_logger
 from .monitor import (
@@ -32,7 +32,7 @@ for _name, _module in {
 
 __all__ = [
     "SpecLog", "loggerConfig", "debugLog", "DEVICE", "Device", "DeviceManager",
-    "DeviceProtocol", "SerialProtocol", "MainWindow", "HistoricalDataWindow",
+    "DeviceProtocol", "EthernetProtocol", "SerialProtocol", "MainWindow", "HistoricalDataWindow",
     "HistoryCache", "MonitorDateAxisItem", "TimeOnlyAxisItem",
     "set_historical_plot_title", "plotting", "__version__",
 ]

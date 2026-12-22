@@ -2,8 +2,8 @@
 
 from .device import Device
 from .manager import DeviceManager
-from .protocols import DeviceProtocol, SerialProtocol
+from .protocols import DeviceProtocol, EthernetProtocol, SerialProtocol
 
 DEVICE = DeviceManager
 
-__all__ = ["Device", "DeviceManager", "DeviceProtocol", "SerialProtocol", "DEVICE"]
+__all__ = ["Device", "DeviceManager", "DeviceProtocol", "EthernetProtocol", "SerialProtocol", "DEVICE"]

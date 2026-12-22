@@ -24,7 +24,7 @@ def validate_runtime(config):
                 raise ValueError("Serial devices require an address and terminator")
             if device["parity"] not in (None, 0, 1, 2, 3, 4) or device["stop_bits"] not in (None, 10, 15, 20):
                 raise ValueError("Invalid serial parity or stop bits")
-        if device["protocol"].lower() not in {"serial", "usb", "simulated"}:
+        if device["protocol"].lower() not in {"serial", "usb", "simulated", "ethernet"}:
             raise ValueError(f"Unsupported transport {device['protocol']}")
     if int(config.settings["limit_hours"]) < 0:
         raise ValueError("limit_hours cannot be negative")

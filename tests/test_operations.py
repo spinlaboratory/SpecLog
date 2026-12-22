@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from PySide6.QtCore import QEvent
+
 from SpecLog.acquisition.measurement import Measurement, Quality, SampleBatch
 from SpecLog.alarms.manager import AlarmHistory
 from SpecLog.alarms.rules import AlarmState
@@ -188,4 +190,7 @@ class OperationsTests(unittest.TestCase):
             self.assertEqual(session.window.readout_labels["2nd stage"].text()[-1], "K")
             session.watch.stop()
             session.window.close()
+            session.window.deleteLater()
+            # Dispose both windows on the GUI thread before worker tests start.
+            app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
             app.processEvents()

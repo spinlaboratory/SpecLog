@@ -16,6 +16,7 @@ import ast
 import logging
 import os
 from ..device.drivers import DRIVERS
+from ..device.protocols import EthernetProtocol
 from ..alarms.rules import validate
 from .config import (
     CONFIG,
@@ -53,6 +54,13 @@ command_default = {
     "indicators": None,
     "indicators_reverse": None
 }
+
+
+def communication_defaults(protocol):
+    """Keep Ethernet-only keys available as measurement names on other transports."""
+    if protocol.lower() == "ethernet":
+        return {**device_default, **EthernetProtocol.defaults}
+    return device_default
 
 
 class loggerConfig:
@@ -125,8 +133,10 @@ class loggerConfig:
             driver = options.get("driver", "generic").lower()
             if driver not in DRIVERS:
                 raise ValueError(f"Unknown driver {driver} for {section}")
-            settings = {**device_default, **DRIVERS[driver].defaults, "driver": driver}
-            for key in device_default:
+            protocol = options.get("protocol", "serial").lower()
+            defaults = communication_defaults(protocol)
+            settings = {**defaults, **DRIVERS[driver].defaults, "driver": driver}
+            for key in defaults:
                 if key not in options or key == "driver":
                     continue
                 value = options[key]
@@ -136,6 +146,14 @@ class loggerConfig:
                 elif key == "termination":
                     value = self._getTermination(value)
                 settings[key] = value
+            if protocol == "ethernet":
+                settings["address"] = settings["address"] or settings["ip_address"]
+                if settings["device_status"]:
+                    try:
+                        host, port, timeout = EthernetProtocol.endpoint(settings)
+                    except ValueError as error:
+                        raise ValueError(f"[{section}] {error}") from error
+                    settings.update(address=host, ip_address=host, port=port, timeout=timeout)
             devices[section] = settings
         return devices
 
@@ -145,7 +163,7 @@ class loggerConfig:
             driver = DRIVERS[settings["driver"]]
             commands[section] = {}
             for key, value in self.config[section].items():
-                if key in device_default:
+                if key in settings:
                     continue
                 try:
                     info = self._command_analysis(value, key, driver)

@@ -25,7 +25,7 @@ from ..alarms.rules import OPTIONS
 from ..device.drivers import DRIVERS
 from ..storage.sqlite import DATABASE, SQLiteReader
 from .config import ensure_public_config
-from .settings import device_default, loggerConfig
+from .settings import communication_defaults, loggerConfig
 from ..logger.status import has_recent_log_activity, is_logger_running
 from ..logger.startup import (
     POWERSHELL,
@@ -610,13 +610,15 @@ class ConfigEditor(QMainWindow):
         if not section or not self.config.has_section(section):
             return
         is_settings = section == "SETTINGS"
+        self.ethernet_button.setVisible(not is_settings)
+        attributes = communication_defaults(self.config[section].get("protocol", "serial"))
         self.value_tabs.setTabText(0, "Settings" if is_settings else "Communication")
         self.table.setHorizontalHeaderLabels(
             ["Setting", "Value"] if is_settings else ["Attribute", "Value"]
         )
         self.value_tabs.setTabVisible(1, not is_settings)
         for key, value in self.config.items(section):
-            if is_settings or key in device_default:
+            if is_settings or key in attributes:
                 self._append_row(self.table, key, value)
             else:
                 self._append_command_row(key, value)
@@ -755,6 +757,24 @@ class ConfigEditor(QMainWindow):
         self.current_section = None
         self.section_list.takeItem(self.section_list.row(section))
 
+    def use_ethernet(self):
+        """Populate editable connection fields without opening a socket."""
+        if not self.current_section or self.current_section == "SETTINGS":
+            return
+        rows = {self._cell_text(self.table, row, 0).lower(): row
+                for row in range(self.table.rowCount())}
+        if "protocol" in rows:
+            self.table.item(rows["protocol"], 1).setText("ethernet")
+        else:
+            self._append_row(self.table, "protocol", "ethernet")
+        address = "ip_address" if "ip_address" in rows else "address"
+        for key in (address, "port"):
+            if key not in rows:
+                rows[key] = self.table.rowCount()
+                self._append_row(self.table, key, "")
+        self.table.setCurrentCell(rows[address], 1)
+        self.table.editItem(self.table.currentItem())
+
     def add_row(self):
         if not self.current_section:
             return
@@ -763,7 +783,10 @@ class ConfigEditor(QMainWindow):
             for row in range(self.table.rowCount())
             if self.table.item(row, 0)
         }
-        missing = [key for key in device_default if key not in existing]
+        protocol = next((self._cell_text(self.table, row, 1)
+                         for row in range(self.table.rowCount())
+                         if self._cell_text(self.table, row, 0).lower() == "protocol"), "serial")
+        missing = [key for key in communication_defaults(protocol) if key not in existing]
         key = "new_setting" if self.current_section == "SETTINGS" else (
             missing[0] if missing else "new_attribute"
         )

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QEvent
 
 from SpecLog.config import loggerConfig
 from SpecLog.config.editor import ConfigEditor
@@ -97,7 +98,35 @@ probe = channel=8, alias = Probe, max = 5
                 self.assertEqual(config.commands["F70"]["status"]["indicators"][0], "Running")
             finally:
                 editor.close()
+                editor.deleteLater()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
                 app.processEvents()
+
+    def test_editor_ethernet_settings_round_trip(self):
+        app = QApplication.instance() or QApplication([])
+        with patch.object(ConfigEditor, "_refresh_logger_status"), patch.object(
+            ConfigEditor, "_refresh_startup_status"
+        ):
+            editor = ConfigEditor(self.path)
+            try:
+                editor.change_section("MODEL218E")
+                editor.ethernet_button.click()
+                editor.table.setFocus()
+                rows = {editor.table.item(row, 0).text(): row for row in range(editor.table.rowCount())}
+                editor.table.item(rows["address"], 1).setText("192.0.2.10")
+                editor.table.item(rows["port"], 1).setText("5025")
+                editor.change_section("F70")
+                editor.change_section("MODEL218E")
+                self.assertEqual(editor.value_command_table.rowCount(), 5)
+                with self.path.open("w") as stream:
+                    editor.config.write(stream)
+                device = loggerConfig(str(self.path)).devices["MODEL218E"]
+                self.assertEqual((device["protocol"], device["address"], device["port"]),
+                                 ("ethernet", "192.0.2.10", 5025))
+            finally:
+                editor.close()
+                editor.deleteLater()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 class LoggerConfigTests(unittest.TestCase):

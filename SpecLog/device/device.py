@@ -41,6 +41,7 @@ class Device:
     ):
         self.name = name
         self.settings = settings
+        self.address = settings.get("address") or settings.get("ip_address")
         self.driver = DRIVERS[settings.get('driver', 'generic')]()
         self.logger = debug_logger
         self.retry_max_seconds = retry_max_seconds
@@ -53,7 +54,7 @@ class Device:
             config_status=enabled,
             id_command=settings["id_command"],
             termination=settings["termination"],
-            was_available=protocol.is_available(settings["address"]),
+            was_available=protocol.is_available(self.address),
             state="disconnected" if enabled else "disabled",
         )
 
@@ -89,7 +90,7 @@ class Device:
             except Exception as error:
                 self.logger.error(
                     "Could not open device %s at %s: %s",
-                    self.name, self.settings["address"], error,
+                    self.name, self.address, error,
                 )
                 self._disconnect(error)
                 return False
@@ -138,7 +139,7 @@ class Device:
             info = self.info
             if not info.config_status:
                 return False
-            if not info.protocol.is_available(self.settings["address"]):
+            if not info.protocol.is_available(self.address):
                 if info.device is not None:
                     self._disconnect("device is no longer available")
                 info.was_available = False
