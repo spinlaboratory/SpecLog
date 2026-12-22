@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..alarms.rules import OPTIONS
+from ..device.drivers import DRIVERS
 from ..storage.sqlite import DATABASE, SQLiteReader
 from .config import ensure_public_config
 from .settings import device_default, loggerConfig
@@ -580,13 +581,15 @@ class ConfigEditor(QMainWindow):
                             ("*" if item["reverse"] else "") + item["name"]
                             for item in indicators
                         ]
-                        parts.extend(
-                            [
+                        defaults = self._measurement_defaults(
+                            values.get("driver", "generic"), normalized, command
+                        )
+                        if indicator_values != defaults.get("indicators"):
+                            parts.extend([
                                 f"bits = {bits}",
                                 f"bit_static = {bit_static}",
                                 f"indicators = {indicator_values!r}",
-                            ]
-                        )
+                            ])
                     values[normalized] = ", ".join(parts)
         self.config.remove_section(self.current_section)
         self.config.add_section(self.current_section)
@@ -630,6 +633,15 @@ class ConfigEditor(QMainWindow):
         item = table.item(row, column)
         return item.text().strip() if item else ""
 
+    @staticmethod
+    def _measurement_defaults(driver, variable, selector):
+        """Show inherited options without expanding them in the saved file."""
+        try:
+            return DRIVERS[driver.lower()].measurement(variable.lower(), selector) or {}
+        except (KeyError, ValueError):
+            # A partially edited selector is validated on save.
+            return {}
+
     def _append_command_row(self, variable, command_string):
         parts = loggerConfig._split_command_items(command_string)
         command = parts[0].strip() if parts else ""
@@ -638,7 +650,9 @@ class ConfigEditor(QMainWindow):
             if "=" in part:
                 key, value = part.split("=", 1)
                 options[key.strip().lower()] = value.strip()
-        is_bit_status = "bits" in options
+        driver = self.config.get(self.current_section, "driver", fallback="generic")
+        defaults = self._measurement_defaults(driver, variable, command)
+        is_bit_status = "bits" in options or "bits" in defaults
         table = self.bit_command_table if is_bit_status else self.value_command_table
         option_names = ["alias", "alarm_delay"] if is_bit_status else ["alias", "min", "max", "static", "unit", *OPTIONS]
         row = table.rowCount()
@@ -647,7 +661,9 @@ class ConfigEditor(QMainWindow):
         for column, entry in enumerate(entries):
             table.setItem(row, column, QTableWidgetItem(entry))
         if is_bit_status:
-            indicators = self._parse_indicators(options.get("indicators", ""))
+            indicators = self._parse_indicators(
+                options.get("indicators", repr(defaults.get("indicators", [])))
+            )
             self._set_indicator_button(table, row, indicators)
 
     @staticmethod

@@ -57,6 +57,42 @@ For each device, use the **Communication** tab to configure its connection:
 
 ### Device commands
 
+The [bundled configuration](SpecLog/config/config.cfg) uses driver defaults.
+Existing public configuration files are preserved on upgrade. To adopt the
+short syntax, keep your `[SETTINGS]` and actual COM addresses, and update
+the device sections as in this example.
+
+```ini
+[F70]
+driver = f70
+device_status = True
+address = COM3
+helium_discharge_temperature = enabled, alias = He discharge
+water_outlet_temperature = enabled, alias = H2O outlet, max = 45
+water_inlet_temperature = enabled, alias = H2O inlet, min = 5, max = 30
+compressor_pressure = enabled, alias = He pressure
+status = enabled, alias = Status
+
+[MODEL218E]
+driver = lakeshore218
+device_status = True
+address = COM4
+1st_stage = channel = 1, alias = 1st stage, min = 30, max = 50
+2nd_stage = channel = 2, alias = 2nd stage, min = 2, max = 5
+```
+
+The F70 driver maps the five names above to instrument commands. Its
+`status` measurement supplies the nine indicators and their expected states.
+Use the **Status Indicators** tab to customize them. Lake Shore variable
+names are user-defined. Choose an input from 1 through 8 with `channel = N`
+for a Kelvin reading. In either driver, omit a measurement or set its
+command to `disabled` to exclude it from acquisition.
+
+In the editor's **Command** column enter `enabled`, `channel = N`, or a raw
+instrument command. Explicit settings such as `baud_rate`, `termination`,
+`delimiter` and `index` override driver defaults. Sections without a
+`driver` keep using the generic raw-command format.
+
 Use **Commands > Values** for ordinary measurements. Each command can contain:
 
 - Variable name
@@ -173,7 +209,7 @@ the event time, reason, reading, severity and acknowledgment time.
 For example, a numeric channel can use the following settings on one line.
 
 ```ini
-2nd_stage = KRDG?2, alias = 2nd stage, unit = K, min = 2, max = 5, warning_high = 4.8, hysteresis = 0.1, alarm_delay = 30, rate_limit = 0.2
+2nd_stage = channel = 2, alias = 2nd stage, min = 2, max = 5, warning_high = 4.8, hysteresis = 0.1, alarm_delay = 30, rate_limit = 0.2
 ```
 
 - `warning_low` and `warning_high` override the default five-percent margins.
@@ -215,11 +251,13 @@ independent off-machine backup for disk failure recovery.
 
 ## Drivers and simulation
 
-Existing configurations use `driver = generic`. Set `driver = f70` for
+Set `driver = f70` for
 F-70 command framing and response CRC checks, or `driver = lakeshore218` for
 Lake Shore Kelvin response validation. The F-70 implementation follows the
 [RS-232 appendix of the F-70 manual](https://polarize.dk/wp-content/uploads/2025/08/Sumitomo-F70-Compressor.pdf#page=59).
-Use matching termination, delimiter and field index settings.
+Each driver supplies its communication defaults. New drivers can override
+`GenericDriver.defaults` and `measurement(name, selector)` and register in
+`SpecLog/device/drivers/__init__.py` without changing the configuration parser.
 
 Run an isolated demo without connecting instruments or changing production logs.
 

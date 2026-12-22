@@ -1,9 +1,103 @@
 import unittest
 from configparser import ConfigParser
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import patch
+
+from PySide6.QtWidgets import QApplication
 
 from SpecLog.config import loggerConfig
 from SpecLog.config.editor import ConfigEditor
+from SpecLog.device.drivers import F70Driver
+
+
+class DriverConfigTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "test.cfg"
+        example = Path(__file__).parents[1] / "SpecLog/config/config.cfg"
+        self.path.write_text(example.read_text())
+
+    def test_bundled_measurements_and_wire_defaults(self):
+        config = loggerConfig(str(self.path))
+        f70 = config.devices["F70"]
+        driver = F70Driver()
+        self.assertEqual(driver.command(f70["id_command"]), "$ID1D629")
+        self.assertEqual((f70["termination"], f70["delimiter"], f70["index"]), ("\r", ",", 1))
+        self.assertEqual(
+            [driver.command(info["command"]) for info in config.commands["F70"].values()],
+            ["$TE140B8", "$TE241F8", "$TE38139", "$PR171F6", "$STA3504"],
+        )
+        status = config.commands["F70"]["status"]
+        self.assertEqual((status["bits"], status["bit_static"]), (9, "301"))
+        self.assertEqual(status["indicators_reverse"], [False] + [True] * 7 + [False])
+        lake = config.devices["MODEL218E"]
+        self.assertEqual((lake["termination"], lake["data_bits"], lake["parity"]), ("\r\n", 7, 1))
+        self.assertEqual(config.commands["MODEL218E"]["2nd_stage"]["command"], "KRDG?2")
+        self.assertEqual(config.commands["MODEL218E"]["2nd_stage"]["unit"], "K")
+
+    def test_overrides_and_raw_commands(self):
+        self.path.write_text(self.path.read_text() + """
+[Custom]
+driver = F70
+termination = LF
+baud_rate = 19200
+status = disabled
+pressure = $PR171F6, alias = Raw
+
+[Other]
+temperature = READ?, alias = Temp
+
+[Cold]
+driver = lakeshore218
+probe = channel=8, alias = Probe, max = 5
+""")
+        config = loggerConfig(str(self.path))
+        self.assertEqual(config.devices["Custom"]["termination"], "\n")
+        self.assertEqual(config.devices["Custom"]["baud_rate"], 19200)
+        self.assertNotIn("status", config.commands["Custom"])
+        self.assertEqual(config.commands["Custom"]["pressure"]["command"], "$PR171F6")
+        self.assertEqual(config.commands["Other"]["temperature"]["command"], "READ?")
+        self.assertEqual(config.commands["Cold"]["probe"]["command"], "KRDG?8")
+
+    def test_invalid_selectors_fail_with_section_and_variable(self):
+        original = self.path.read_text()
+        for bad in ("channel = 0", "channel = 9", "channel = 1.2", "channel = X"):
+            with self.subTest(bad=bad):
+                self.path.write_text(original.replace("channel = 1", bad))
+                with self.assertRaisesRegex(ValueError, r"MODEL218E.*1st_stage"):
+                    loggerConfig(str(self.path))
+        self.path.write_text(original.replace("compressor_pressure", "typo"))
+        with self.assertRaisesRegex(ValueError, "F70.*typo"):
+            loggerConfig(str(self.path))
+
+    def test_editor_round_trip_and_indicator_override(self):
+        app = QApplication.instance() or QApplication([])
+        with patch.object(ConfigEditor, "_refresh_logger_status"), patch.object(
+            ConfigEditor, "_refresh_startup_status"
+        ):
+            editor = ConfigEditor(self.path)
+            try:
+                editor.change_section("F70")
+                table = editor.bit_command_table
+                self.assertEqual(len(editor._indicator_data(table, 0)), 9)
+                editor.change_section("MODEL218E")
+                self.assertEqual(editor.config["F70"]["status"], "enabled, alias = Status")
+                editor.change_section("F70")
+                self.assertTrue(editor.config["MODEL218E"]["1st_stage"].startswith("channel = 1,"))
+                items = editor._indicator_data(table, 0)
+                items[0]["name"] = "Running"
+                editor._set_indicator_button(table, 0, items)
+                editor._commit_current_section()
+                with self.path.open("w") as stream:
+                    editor.config.write(stream)
+                config = loggerConfig(str(self.path))
+                self.assertEqual(config.commands["F70"]["status"]["indicators"][0], "Running")
+            finally:
+                editor.close()
+                app.processEvents()
 
 
 class LoggerConfigTests(unittest.TestCase):

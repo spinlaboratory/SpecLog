@@ -154,6 +154,12 @@ def setup_config_editor_ui(editor):
 
     commands_tab = QWidget()
     commands_layout = QVBoxLayout(commands_tab)
+    hint = QLabel(
+        "In Command, use enabled for F70 measurements, channel = 1 through 8 "
+        "for Lake Shore 218, or enter a raw instrument command."
+    )
+    hint.setWordWrap(True)
+    commands_layout.addWidget(hint)
     editor.command_type_tabs = QTabWidget()
     editor.value_command_table = _make_command_table(
         ["Variable", "Command", "Alias", "Min", "Max", "Static", "Unit",

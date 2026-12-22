@@ -67,9 +67,7 @@ class loggerConfig:
         self.devices = self._getDevices()
         self.commands = self._getCommands()
         for name, device in self.devices.items():
-            driver = device["driver"] = device["driver"].lower()
-            if driver not in DRIVERS:
-                raise ValueError(f"Unknown driver {driver} for {name}")
+            driver = device["driver"]
             if device["simulation"] not in {"normal", "timeout", "disconnect", "recover", "ramp", "fault", "invalid"}:
                 raise ValueError(f"Unknown simulation for {name}")
             if device["device_status"]:
@@ -120,80 +118,57 @@ class loggerConfig:
 
     def _getDevices(self):
         devices = {}
-        for section in self.config.keys():
-            if section not in ["DEFAULT", "SETTINGS"]:
-                temp_dict = {}  # new dictionary for devices
-                for key in device_default.keys():
-                    if key in self.config[section].keys():
-                        if key in [
-                            "device_status",
-                            "baud_rate",
-                            "flow_control",
-                            "parity",
-                            "stop_bits",
-                            "data_bits",
-                            "index",
-                        ]:
-                            temp_dict[key] = ast.literal_eval(
-                                self.config[section][key]
-                            )
-                        elif key == "termination":
-                            termination = self._getTermination(
-                                self.config[section][key]
-                            )
-                            temp_dict[key] = termination
-                        else:
-                            temp_dict[key] = self.config[section][key]
-
-                temp_dict = {**device_default, **temp_dict}
-                devices[section] = temp_dict
-
+        for section in self.config.sections():
+            if section == "SETTINGS":
+                continue
+            options = self.config[section]
+            driver = options.get("driver", "generic").lower()
+            if driver not in DRIVERS:
+                raise ValueError(f"Unknown driver {driver} for {section}")
+            settings = {**device_default, **DRIVERS[driver].defaults, "driver": driver}
+            for key in device_default:
+                if key not in options or key == "driver":
+                    continue
+                value = options[key]
+                if key in {"device_status", "baud_rate", "flow_control", "parity",
+                           "stop_bits", "data_bits", "index"}:
+                    value = ast.literal_eval(value)
+                elif key == "termination":
+                    value = self._getTermination(value)
+                settings[key] = value
+            devices[section] = settings
         return devices
 
     def _getCommands(self):
         commands = {}
-        for section in self.config.keys():
-            if section not in ["DEFAULT", "SETTINGS"]:
-                temp_dict = {}  # new dictionary for commands
-                for key in self.config[section].keys():
-                    if (
-                        key not in device_default.keys()
-                    ):  # in key in config section but not for device settings
-                        command_info = self._command_analysis(self.config[section][key])
-                        temp_dict[key] = command_info  # use variable as key
-
-                commands[section] = temp_dict
+        for section, settings in self.devices.items():
+            driver = DRIVERS[settings["driver"]]
+            commands[section] = {}
+            for key, value in self.config[section].items():
+                if key in device_default:
+                    continue
+                try:
+                    info = self._command_analysis(value, key, driver)
+                except ValueError as error:
+                    raise ValueError(f"[{section}] {key}: {error}") from error
+                if info is not None:
+                    commands[section][key] = info
         return commands
 
-    def _command_analysis(self, command_string: str):
-        """
-        Arg:
-            command_string (str): a command string with the format in config file: variable: command, alias, min, max, static
-
-        Return:
-            command_info (dict): the prepared dict with the same format as command_default
-
-        """
-        command_info = command_default.copy()
-        command_list = self._split_command_items(command_string)
-        for index, item in enumerate(command_list):
-            item = item.strip()  # remove leading and tailing white space
-            if index == 0:
-                command_info["command"] = item
-
+    def _command_analysis(self, command_string, name="", driver=None):
+        """Resolve the first field through the driver, then apply user options."""
+        selector, *options = self._split_command_items(command_string)
+        defaults = (driver or DRIVERS["generic"]).measurement(name, selector)
+        if defaults is None:
+            return None
+        command_info = {**command_default, **defaults}
+        for item in options:
+            key, value = (part.strip() for part in item.split("=", 1))
+            if key in {"alias", "unit", "bit_static"}:
+                command_info[key] = value
             else:
-                key, value = item.split("=", 1)  # get key and value from item
-                key = key.strip()  # remove leading and tailing white space
-                value = value.strip()  # remove leading and tailing white space
+                command_info[key] = ast.literal_eval(value)
 
-                if key in {"alias", "unit"}:
-                    command_info[key] = value
-
-                elif key == 'bit_static':
-                    command_info['bit_static'] = str(value)
-                else:
-                    command_info[key] = ast.literal_eval(value)
-        
         if command_info['indicators']:
             command_info['indicators_reverse'] = [False] * len(command_info['indicators'])
             for i in range(len(command_info['indicators'])):

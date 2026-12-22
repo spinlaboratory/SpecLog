@@ -2,6 +2,14 @@
 
 
 class GenericDriver:
+    # Device settings explicitly provided by the user take precedence.
+    defaults = {}
+
+    @classmethod
+    def measurement(cls, name, selector):
+        """Return command defaults, or None to omit a disabled measurement."""
+        return {"command": selector}
+
     def command(self, text):
         return text
 

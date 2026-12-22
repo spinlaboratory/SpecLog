@@ -13,6 +13,39 @@ def checksum(text):
 
 
 class F70Driver(GenericDriver):
+    defaults = {
+        "id_command": "$ID1",
+        "termination": "\r",
+        "delimiter": ",",
+        "index": 1,
+    }
+    measurements = {
+        "helium_discharge_temperature": "$TE1",
+        "water_outlet_temperature": "$TE2",
+        "water_inlet_temperature": "$TE3",
+        "compressor_pressure": "$PR1",
+        "status": "$STA",
+    }
+    indicators = (
+        "Compressor Run", "*Motor Temperature", "*Phase Sequence/Fuse",
+        "*Helium Temperature", "*Water Temperature", "*Water Flow",
+        "*Oil Level", "*Pressure", "Solenoid",
+    )
+
+    @classmethod
+    def measurement(cls, name, selector):
+        mode = selector.lower()
+        if mode not in {"enabled", "disabled"}:
+            return super().measurement(name, selector)
+        if name not in cls.measurements:
+            raise ValueError(f"Unknown F70 measurement {name!r}")
+        if mode == "disabled":
+            return None
+        result = {"command": cls.measurements[name]}
+        if name == "status":
+            result.update(bits=9, bit_static="301", indicators=list(cls.indicators))
+        return result
+
     def command(self, text):
         if len(text) not in (4, 8) or not text.startswith("$"):
             raise ValueError("Expected F70 command mnemonic and optional checksum")
