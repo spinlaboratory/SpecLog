@@ -35,11 +35,6 @@ class Dashboard:
         self.groupBox_3.setMinimumWidth(260)
         self.warningText.setMinimumWidth(150)
         self.warningText.setMaximumWidth(16777215)
-        self.systemStatus.setStyleSheet(self.systemStatus.styleSheet()
-                                        .replace("40px", "18px").replace("22px", "10px")
-                                        .replace("20pt", "13pt"))
-        self.systemStatus.setMinimumWidth(96)
-        self.systemStatus.setMaximumWidth(16777215)
         self.readout_labels = {}
 
     def _populate_monitor_items(self):
@@ -216,22 +211,24 @@ class Dashboard:
         self.status_names = {} # the list to store what need to be shown as status
         self.indicator_dictionary = {}
         self.status = {False: red, True: green}
-        self.logger_status = {
-            state: (
+        self.system_styles = {
+            color: (
                 "QCheckBox { font-size: 13pt; }"
                 "QCheckBox::indicator {"
                 "width:18px; height:18px; border-radius:10px; }"
                 "QCheckBox::indicator:unchecked {"
-                f"background-color:{'green' if state else 'red'};"
+                f"background-color:{color};"
                 "border:2px solid white; }"
             )
-            for state in (False, True)
+            for color in ("red", "orange", "green")
         }
 
         logger_led = QCheckBox("Logger", self.groupBox_3)
-        logger_led.setCheckable(False)
-        logger_led.setStyleSheet(self.logger_status[False])
-        self.systemStatusLayout.addWidget(logger_led)
+        self.systemStatusLayout.addWidget(logger_led, 1, QtCore.Qt.AlignmentFlag.AlignCenter)
+        self.systemStatusLayout.setStretch(0, 1)
+        for indicator in (self.systemStatus, logger_led):
+            indicator.setCheckable(False)
+            indicator.setStyleSheet(self.system_styles["red"])
         self.indicator_dictionary["Logger"] = logger_led
 
         status_layout = QVBoxLayout()

@@ -88,7 +88,7 @@ Timeouts, oversized frames (over 64 KiB), and dropped connections trigger
 reconnection and identification through the existing retry mechanism.
 Serial, Ethernet and simulated instruments can run together.
 
-### Device commands
+### Measurements
 
 The [bundled configuration](SpecLog/config/config.cfg) uses driver defaults.
 Existing public configuration files are preserved on upgrade. To adopt the
@@ -121,21 +121,26 @@ names are user-defined. Choose an input from 1 through 8 with `channel = N`
 for a Kelvin reading. In either driver, omit a measurement or set its
 command to `disabled` to exclude it from acquisition.
 
-In the editor's **Command** column enter `enabled`, `channel = N`, or a raw
-instrument command. Explicit settings such as `baud_rate`, `termination`,
+Open **Measurements** in the configuration editor. For F70, choose
+**Enabled** or **Disabled** in the **State** column. For Lake Shore 218,
+select input 1–8 under **Channel**. Older F70 files use the list of included
+measurements, so use **Add measurement** and **Remove selected** instead.
+The editor preserves existing raw queries when saving legacy configurations.
+
+Explicit settings such as `baud_rate`, `termination`,
 `delimiter` and `index` override driver defaults. Sections without a
 `driver` keep using the generic raw-command format.
 
-Use **Commands > Values** for ordinary measurements. Each command can contain:
+Use **Measurements > Values** for ordinary measurements. Each row can contain:
 
 - Variable name
-- Instrument command
+- Device-specific selection or a raw command for generic instruments
 - Display alias
 - Unit (optional, for example `unit = K`)
 - Minimum and maximum limits
 - Expected static value
 
-Use **Commands > Status Indicators** for commands that return status bits.
+Use **Measurements > Status Indicators** for measurements that return status bits.
 Click the indicators button to add, remove, reorder, or reverse individual
 indicators. The editor calculates `bits` and `bit_static` automatically.
 

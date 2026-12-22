@@ -128,6 +128,55 @@ probe = channel=8, alias = Probe, max = 5
                 editor.deleteLater()
                 app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
+    def test_measurement_selectors_save_and_preserve_legacy_queries(self):
+        app = QApplication.instance() or QApplication([])
+        extra = """
+[Generic]
+pressure = READ?, alias = Pressure
+"""
+        self.path.write_text(self.path.read_text() + extra)
+        with patch.object(ConfigEditor, "_refresh_logger_status"), patch.object(
+            ConfigEditor, "_refresh_startup_status"
+        ):
+            editor = ConfigEditor(self.path)
+            try:
+                editor.change_section("F70")
+                editor.value_tabs.setCurrentIndex(1)
+                self.assertEqual(editor.value_tabs.tabText(1), "Measurements")
+                table = editor.value_command_table
+                self.assertFalse(table.isColumnHidden(1))
+                table.cellWidget(0, 1).setCurrentText("Disabled")
+                editor.change_section("MODEL218E")
+                self.assertFalse(editor.command_type_tabs.isTabVisible(1))
+                self.assertEqual(table.cellWidget(0, 1).currentText(), "1")
+                table.cellWidget(0, 1).setCurrentText("8")
+                editor.change_section("Generic")
+                self.assertIsNone(table.cellWidget(0, 1))
+                self.assertEqual(table.item(0, 1).text(), "READ?")
+                editor.save_config()
+                parsed = loggerConfig(str(self.path))
+                self.assertNotIn("helium_discharge_temperature", parsed.commands["F70"])
+                self.assertEqual(parsed.commands["MODEL218E"]["1st_stage"]["command"], "KRDG?8")
+
+                # Public files from previous versions have no driver setting.
+                self.path.write_text(self.path.read_text().split("[F70]")[0] +
+                                     "[F70]\ncompressor_pressure = $PR171F6\n"
+                                     "[MODEL218E]\nprobe = KRDG?3\n")
+                editor.load_config()
+                editor.change_section("F70")
+                self.assertTrue(table.isColumnHidden(1))
+                editor.change_section("MODEL218E")
+                self.assertFalse(table.isColumnHidden(1))
+                self.assertEqual(table.cellWidget(0, 1).currentText(), "3")
+                table.cellWidget(0, 1).setCurrentText("7")
+                editor._commit_current_section()
+                self.assertEqual(editor.config["F70"]["compressor_pressure"], "$PR171F6")
+                self.assertEqual(editor.config["MODEL218E"]["probe"], "KRDG?7")
+            finally:
+                editor.close()
+                editor.deleteLater()
+                app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
 
 class LoggerConfigTests(unittest.TestCase):
     def test_command_literals_are_safe_and_lists_keep_their_commas(self):

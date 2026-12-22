@@ -158,19 +158,16 @@ def setup_config_editor_ui(editor):
 
     commands_tab = QWidget()
     commands_layout = QVBoxLayout(commands_tab)
-    hint = QLabel(
-        "In Command, use enabled for F70 measurements, channel = 1 through 8 "
-        "for Lake Shore 218, or enter a raw instrument command."
-    )
-    hint.setWordWrap(True)
-    commands_layout.addWidget(hint)
+    editor.measurement_hint = QLabel()
+    editor.measurement_hint.setWordWrap(True)
+    commands_layout.addWidget(editor.measurement_hint)
     editor.command_type_tabs = QTabWidget()
     editor.value_command_table = _make_command_table(
-        ["Variable", "Command", "Alias", "Min", "Max", "Static", "Unit",
+        ["Variable", "Source", "Alias", "Min", "Max", "Static", "Unit",
          "Warning low", "Warning high", "Hysteresis", "Delay (s)", "Rate / s"]
     )
     editor.bit_command_table = _make_command_table(
-        ["Variable", "Command", "Alias", "Delay (s)", "Indicators"]
+        ["Variable", "Source", "Alias", "Delay (s)", "Indicators"]
     )
     editor.command_type_tabs.addTab(editor.value_command_table, "Values")
     editor.command_type_tabs.addTab(
@@ -178,14 +175,14 @@ def setup_config_editor_ui(editor):
     )
     commands_layout.addWidget(editor.command_type_tabs)
     command_buttons = QHBoxLayout()
-    editor.add_value_command_button = QPushButton("Add value command")
+    editor.add_value_command_button = QPushButton("Add measurement")
     editor.add_value_command_button.clicked.connect(editor.add_value_command)
     editor.add_status_command_button = QPushButton(
-        "Add status indicator command"
+        "Add status indicators"
     )
     editor.add_status_command_button.clicked.connect(editor.add_bit_command)
     editor.add_status_command_button.hide()
-    delete_command = QPushButton("Delete command")
+    delete_command = QPushButton("Remove selected")
     delete_command.clicked.connect(editor.delete_commands)
     command_buttons.addWidget(editor.add_value_command_button)
     command_buttons.addWidget(editor.add_status_command_button)
@@ -193,7 +190,8 @@ def setup_config_editor_ui(editor):
     command_buttons.addStretch()
     commands_layout.addLayout(command_buttons)
     editor.command_type_tabs.currentChanged.connect(editor._update_command_buttons)
-    editor.value_tabs.addTab(commands_tab, "Commands")
+    editor.value_tabs.addTab(commands_tab, "Measurements")
+    editor.value_tabs.currentChanged.connect(editor._refresh_measurement_tab)
     value_layout.addWidget(editor.value_tabs)
     splitter.addWidget(value_panel)
     splitter.setStretchFactor(0, 1)

@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..alarms.rules import OPTIONS
-from ..device.drivers import DRIVERS
+from ..device.drivers import DRIVERS, F70Driver
 from ..storage.sqlite import DATABASE, SQLiteReader
 from .config import ensure_public_config
 from .settings import communication_defaults, loggerConfig
@@ -35,6 +35,7 @@ from ..logger.startup import (
     state_arguments,
 )
 from ..ui.config_editor import IndicatorEditor, setup_config_editor_ui
+from ..ui.measurements import MeasurementProfile
 
 
 class ConfigEditor(QMainWindow):
@@ -552,11 +553,12 @@ class ConfigEditor(QMainWindow):
             for table, option_names in command_tables:
                 for row in range(table.rowCount()):
                     key = self._cell_text(table, row, 0)
-                    command = self._cell_text(table, row, 1)
+                    selector = table.cellWidget(row, 1)
+                    command = selector.currentData() if selector else self._cell_text(table, row, 1)
                     if not key or not command:
                         raise ValueError(
-                            f"Section [{self.current_section}] has a command with "
-                            "an empty variable or command"
+                            f"Section [{self.current_section}] has a measurement with "
+                            "an empty variable or source"
                         )
                     normalized = key.lower()
                     if normalized in values:
@@ -573,7 +575,7 @@ class ConfigEditor(QMainWindow):
                         indicators = self._indicator_data(table, row)
                         if not indicators:
                             raise ValueError(
-                                f"Bit-status command {key!r} requires at least one "
+                                f"Status measurement {key!r} requires at least one "
                                 "indicator"
                             )
                         bits, bit_static = self._calculate_bit_settings(indicators)
@@ -610,6 +612,7 @@ class ConfigEditor(QMainWindow):
         if not section or not self.config.has_section(section):
             return
         is_settings = section == "SETTINGS"
+        self.profile = MeasurementProfile(section, self.config[section].get("driver", ""))
         self.ethernet_button.setVisible(not is_settings)
         attributes = communication_defaults(self.config[section].get("protocol", "serial"))
         self.value_tabs.setTabText(0, "Settings" if is_settings else "Communication")
@@ -622,6 +625,18 @@ class ConfigEditor(QMainWindow):
                 self._append_row(self.table, key, value)
             else:
                 self._append_command_row(key, value)
+        if not is_settings:
+            self.profile.configure(self)
+
+    def _refresh_measurement_tab(self, index):
+        """Apply a changed driver when leaving the communication editor."""
+        if index != 1 or not self.current_section or self.current_section == "SETTINGS":
+            return
+        driver = next((self._cell_text(self.table, row, 1).lower()
+                       for row in range(self.table.rowCount())
+                       if self._cell_text(self.table, row, 0).lower() == "driver"), "")
+        if driver != self.profile.driver:
+            self.change_section(self.current_section)
 
     @staticmethod
     def _append_row(table, key, value):
@@ -639,6 +654,8 @@ class ConfigEditor(QMainWindow):
     def _measurement_defaults(driver, variable, selector):
         """Show inherited options without expanding them in the saved file."""
         try:
+            if driver.lower() == "f70" and selector.lower() == "disabled":
+                selector = "enabled"
             return DRIVERS[driver.lower()].measurement(variable.lower(), selector) or {}
         except (KeyError, ValueError):
             # A partially edited selector is validated on save.
@@ -662,6 +679,7 @@ class ConfigEditor(QMainWindow):
         entries = [variable, command] + [options.get(name, "") for name in option_names]
         for column, entry in enumerate(entries):
             table.setItem(row, column, QTableWidgetItem(entry))
+        self.profile.set_selector(table, row, variable, command)
         if is_bit_status:
             indicators = self._parse_indicators(
                 options.get("indicators", repr(defaults.get("indicators", [])))
@@ -801,17 +819,65 @@ class ConfigEditor(QMainWindow):
     def add_value_command(self):
         if not self.current_section or self.current_section == "SETTINGS":
             return
+        if self.profile.kind == "f70":
+            self._add_f70_measurement(False)
+            return
+        if self.profile.kind == "lakeshore218":
+            table = self.value_command_table
+            used = {self._cell_text(table, row, 0).lower() for row in range(table.rowCount())}
+            channels = {table.cellWidget(row, 1).currentText() for row in range(table.rowCount())
+                        if table.cellWidget(row, 1)}
+            channel = next((i for i in range(1, 9) if str(i) not in channels), 1)
+            name = f"input_{channel}"
+            while name in used:
+                name += "_new"
+            prefix = "channel = " if self.profile.driver else "KRDG?"
+            self._append_command_row(name, f"{prefix}{channel}")
+            self.command_type_tabs.setCurrentIndex(0)
+            table.setCurrentCell(table.rowCount() - 1, 0)
+            table.editItem(table.currentItem())
+            return
         self._add_empty_command(self.value_command_table)
         self.command_type_tabs.setCurrentIndex(0)
 
     def add_bit_command(self):
         if not self.current_section or self.current_section == "SETTINGS":
             return
+        if self.profile.kind == "f70":
+            self._add_f70_measurement(True)
+            return
         self._add_empty_command(self.bit_command_table)
         self._set_indicator_button(
             self.bit_command_table, self.bit_command_table.rowCount() - 1, []
         )
         self.command_type_tabs.setCurrentIndex(1)
+
+    def _add_f70_measurement(self, status):
+        existing = {self._cell_text(table, row, 0).lower()
+                    for table in (self.value_command_table, self.bit_command_table)
+                    for row in range(table.rowCount())}
+        available = [name for name in F70Driver.measurements
+                     if (name == "status") == status and name not in existing]
+        if not available:
+            QMessageBox.information(self, "F70", "All available measurements are listed.")
+            return
+        name = available[0]
+        if len(available) > 1:
+            name, accepted = QInputDialog.getItem(
+                self, "Add F70 measurement", "Measurement", available, 0, False
+            )
+            if not accepted:
+                return
+        source = "enabled"
+        if not self.profile.driver:
+            # A legacy file must still work in versions without named drivers.
+            source = F70Driver().command(F70Driver.measurements[name])
+            if status:
+                defaults = F70Driver.measurement(name, "enabled")
+                source += (f", bits = {defaults['bits']}, bit_static = {defaults['bit_static']}, "
+                           f"indicators = {defaults['indicators']!r}")
+        self._append_command_row(name, source)
+        self.profile.configure(self)
 
     @staticmethod
     def _add_empty_command(table):

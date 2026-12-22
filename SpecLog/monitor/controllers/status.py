@@ -1,5 +1,4 @@
 import os
-import re
 import time as _time
 import numpy as _np
 from ...acquisition.validator import MeasurementProcessor
@@ -18,14 +17,10 @@ class StatusController:
             )
             self._last_process_check = now
 
-        logger_status_change = self._logger_running != (
-            self.indicator_dictionary["Logger"].styleSheet()
-            == self.logger_status[True]
-        )
-        if logger_status_change:
-            self.indicator_dictionary["Logger"].setStyleSheet(
-                self.logger_status[self._logger_running]
-            )
+        logger_led = self.indicator_dictionary["Logger"]
+        logger_style = self.system_styles["green" if self._logger_running else "red"]
+        if logger_led.styleSheet() != logger_style:
+            logger_led.setStyleSheet(logger_style)
 
         for device in self.device_config:
             if not self.device_config[device]["device_status"]:
@@ -96,12 +91,8 @@ class StatusController:
         else:
             color = "green"
 
-        stylesheet = re.sub(
-            r"background-color\s*:\s*(?:red|green|orange)",
-            f"background-color:{color}",
-            self.systemStatus.styleSheet(),
-        )
-        self.systemStatus.setStyleSheet(stylesheet)
+        if self.systemStatus.styleSheet() != self.system_styles[color]:
+            self.systemStatus.setStyleSheet(self.system_styles[color])
         return color == "green"
 
     def setWarningLevelByName(self):

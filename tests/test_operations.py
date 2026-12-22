@@ -179,6 +179,12 @@ class OperationsTests(unittest.TestCase):
         with patch("SpecLog.monitor.window.debugLog"):
             window = MainWindow(str(self.path))
             session = MonitorSession(window)
+            overall = window.systemStatus
+            logger = window.indicator_dictionary["Logger"]
+            for indicator in (overall, logger):
+                indicator.ensurePolished()
+            self.assertEqual(overall.font().pointSize(), logger.font().pointSize())
+            self.assertEqual(overall.sizeHint().height(), logger.sizeHint().height())
             window.summary.open_history()
             dialog = window.summary.dialog
             dialog.table.setCurrentCell(0, 0)
