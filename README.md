@@ -177,6 +177,41 @@ Plot legends are displayed below the curves rather than over them. Legend and
 axis text use larger fonts, and long legends automatically use additional
 columns.
 
+## Device architecture
+
+Each instrument section in the configuration creates one `Device`. Instruments
+can share a transport implementation while keeping separate connections and
+retry schedules.
+
+```text
+SpecLog/device/
+    __init__.py          Public imports and the legacy DEVICE alias
+    manager.py           DeviceManager coordinates discovery and shutdown
+    device.py            Device handles identification, queries and recovery
+    protocols/
+        __init__.py      Transport exports
+        base.py          DeviceProtocol interface
+        serial.py        SerialProtocol for serial and USB COM ports
+```
+
+Use `manager.devices[name]` to access an instrument. For example, with an
+existing logger configuration and debug logger, you can query the configured
+F70 and automatically close the connections on exit.
+
+```python
+from SpecLog.device import DeviceManager
+
+with DeviceManager(config, debug_logger) as manager:
+    compressor = manager.devices["F70"]
+    if compressor.info.status:
+        print(compressor.query("$TE140B8"))
+```
+
+To add a transport, implement `DeviceProtocol` in `protocols/` and pass a
+mapping of protocol names to instances to `SpecLog(..., protocols=...)`.
+A supplied mapping replaces the defaults, so include every protocol used
+by the configuration.
+
 ## License
 
 Copyright © 2026 Bruker. All rights reserved.

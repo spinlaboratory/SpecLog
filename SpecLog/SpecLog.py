@@ -8,7 +8,7 @@ Author: Yen-Chun Huang
 Company: Bruker BioSpin
 """
 
-from .device import *
+from .device import DeviceManager
 import time
 import datetime
 import os
@@ -61,9 +61,6 @@ class SpecLog:
         if not self.last_query_time or now - self.last_query_time > self.delay:
             warning_level = 0
             self._setTimeInDataDictByVariable()  # update time
-            device_info = (
-                self.devices.device_info
-            )  # dictionary: {model: {status, config_status, device, id_command}}
             for name, info in self.commands.items():
                 delimiter = self.device_config[name]["delimiter"]
                 index = self.device_config[name]["index"]
@@ -120,13 +117,10 @@ class SpecLog:
             self._saveData()
 
     def connectDevices(self):
-        """
-        Call DEVICE
-        """
-        self.devices = DEVICE(
+        """Create the configured instruments and establish communication."""
+        self.devices = DeviceManager(
             self.config, self.debugLogger, protocols=self.protocols
-        )  # establish communication
-        self.devices._getPorts()
+        )
         self.available_addresses = self.devices.deviceAddresses
         return True
 

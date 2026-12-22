@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from SpecLog.SpecLog import SpecLog
 from SpecLog.SpecMonitor import _build_parser
 from SpecLog.debugLog import debugLog
-from SpecLog.device import DEVICE, DeviceProtocol
+from SpecLog.device import DEVICE, Device, DeviceManager, DeviceProtocol
 from SpecLog.history import HistoryCache
 from SpecLog.config_editor import ConfigEditor
 from SpecLog.SpecLogger import (
@@ -394,6 +394,55 @@ class DeviceProtocolTests(unittest.TestCase):
 
         def close(self, connection):
             self.closed.append(connection)
+
+    @patch("SpecLog.device.device.time.monotonic")
+    def test_devices_recover_independently_after_port_changes(self, now):
+        protocol = self.FakeEthernetProtocol()
+        protocol.addresses = ["A", "B", "C"]
+        config = SimpleNamespace(devices={
+            address: dict(device_status=address != "C", address=address,
+                          id_command="ID?", termination="\n")
+            for address in protocol.addresses
+        })
+        now.return_value = 10
+        with DeviceManager(config, Mock(), {"serial": protocol},
+                           stabilization_seconds=2) as manager:
+            first, second, disabled = manager.devices.values()
+            self.assertIsInstance(first, Device)
+            self.assertEqual(disabled.info.state, "disabled")
+            self.assertEqual(len(protocol.connections), 2)
+            original = second.info.device
+            protocol.addresses.remove("A")
+            self.assertFalse(manager.reconnectDevices())
+            self.assertEqual(first.info.state, "retry_wait")
+            self.assertEqual(second.query("READ?"), "FAKE,DEVICE\n")
+            protocol.addresses.append("A")
+            now.return_value = 11
+            self.assertFalse(manager.reconnectDevices())
+            now.return_value = 13
+            self.assertTrue(manager.reconnectDevices())
+            self.assertIs(second.info.device, original)
+            self.assertEqual(first.info.retry_count, 0)
+            self.assertEqual(len(protocol.connections), 3)
+        self.assertEqual(len(protocol.closed), 3)
+
+    def test_failed_identification_retries_all_devices(self):
+        protocol = self.FakeEthernetProtocol()
+        protocol.addresses = ["A", "B"]
+        protocol.fail_queries = True
+        config = SimpleNamespace(devices={
+            address: dict(device_status=True, address=address,
+                          id_command="ID?", termination="\n")
+            for address in protocol.addresses
+        })
+        with DeviceManager(config, Mock(), {"serial": protocol},
+                           retry_max_seconds=0) as manager:
+            self.assertEqual(len(protocol.closed), 2)
+            protocol.fail_queries = False
+            self.assertTrue(manager.reconnectDevices())
+            for device in manager.devices.values():
+                self.assertEqual(device.info.state, "connected")
+                self.assertEqual(device.info.retry_count, 0)
 
     def test_device_uses_injected_protocol_for_connect_and_query(self):
         ethernet = self.FakeEthernetProtocol()
